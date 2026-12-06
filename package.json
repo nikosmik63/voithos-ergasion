@@ -1,0 +1,58 @@
+{
+  "name": "ergasies-saek",
+  "productName": "Βοηθός Εργασιών",
+  "version": "1.0.0",
+  "description": "Έρευνα, σύνταξη και δημιουργία εργασιών Word και PowerPoint",
+  "main": "main.js",
+  "author": "Νίκος Μικεδάκης",
+  "scripts": {
+    "start": "electron .",
+    "test:build": "node test/smoke.js",
+    "dist:win": "electron-builder --win nsis zip --x64 --publish never"
+  },
+  "build": {
+    "appId": "gr.ergasies.saek",
+    "productName": "Βοηθός Εργασιών",
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**",
+      "renderer/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Βοηθός Εργασιών",
+      "language": "1032",
+      "artifactName": "Voithos-Ergasion-Setup.exe"
+    }
+  },
+  "dependencies": {
+    "docx": "^9.5.0",
+    "mammoth": "^1.13.1",
+    "pdf-parse": "^1.1.1",
+    "pptxgenjs": "^4.0.1"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nikosmik63/voithos-ergasion.git"
+  },
+  "license": "UNLICENSED"
+}

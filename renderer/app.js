@@ -1,0 +1,620 @@
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const STEPS = ['Θέμα', 'Έρευνα', 'Περίγραμμα', 'Κείμενο', 'Φωτογραφίες', 'Αρχεία'];
+
+let S = {
+  step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null,
+  notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null
+};
+let settings = { profile: {} };
+let busy = false;
+
+const view = $('#view');
+const status = (m) => { $('#status').textContent = m; };
+// Ζωντανή ροή ενεργειών: κάθε πραγματικό στάδιο που εκτελείται εμφανίζεται με ώρα
+let lastEv = 0; const feed = []; let feedOpen = true, feedT0 = 0, feedTimer = null, lastMsg = '';
+const hms = (d) => d.toTimeString().slice(0, 8);
+function renderFeed() {
+  const box = $('#activity'); if (!box) return;
+  const show = feedOpen && (busy || feed.length) && feed.length;
+  box.classList.toggle('hidden', !show);
+  $('#aList').innerHTML = feed.slice(-7).map((f, i, arr) => `<div class="${i === arr.length - 1 && busy ? 'cur' : ''}"><span class="t">${f.t}</span>${i === arr.length - 1 && busy ? '⏳' : '✓'} ${esc(f.m)}</div>`).join('');
+  box.scrollTop = box.scrollHeight;
+}
+function log(m) {
+  if (!m) return; status(m); lastEv = Date.now();
+  if (m !== lastMsg) { feed.push({ t: hms(new Date()), m }); if (feed.length > 60) feed.shift(); lastMsg = m; }
+  renderFeed();
+}
+function feedStart() { feed.length = 0; lastMsg = ''; feedT0 = Date.now(); clearInterval(feedTimer); feedTimer = setInterval(() => { const s = Math.round((Date.now() - feedT0) / 1000); const el = $('#aTime'); if (el) el.textContent = `Χρόνος εργασίας: ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000); }
+window.api.onProgress(log);
+document.addEventListener('DOMContentLoaded', () => {});
+$('#aToggle').onclick = () => { feedOpen = !feedOpen; renderFeed(); };
+
+async function call(name, payload, msg) {
+  const t0 = Date.now();
+  if (!busy && (!feed.length || Date.now() - lastEv > 60000)) feedStart(); busy = true; $('#spinner').classList.remove('hidden'); if (msg) log(msg);
+  document.querySelectorAll('button').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
+  try {
+    const r = await window.api.call(name, payload);
+    if (!r.ok) throw new Error(r.error);
+    return r.data;
+  } finally {
+    S.workMs = (S.workMs || 0) + (Date.now() - t0); busy = false; $('#spinner').classList.add('hidden'); renderFeed();
+    document.querySelectorAll('button').forEach((b) => { b.disabled = b.dataset.was === '1'; });
+  }
+}
+function friendly(msg) {
+  const m = String(msg || '');
+  if (/fetch failed|ENOTFOUND|ECONNRESET|ETIMEDOUT|network|ERR_INTERNET/i.test(m)) return 'Δεν υπάρχει σύνδεση με το ίντερνετ ή διακόπηκε. Έλεγξε το δίκτυο και πάτα «Δοκίμασε ξανά».';
+  if (/API key|API_KEY|401|403|invalid.*key|Λάθος κλειδί/i.test(m)) return 'Το κλειδί Gemini δεν γίνεται δεκτό. Άνοιξε τις Ρυθμίσεις και ξαναβάλε το κλειδί (Δοκιμή κλειδιού).';
+  if (/429|quota|απασχολημ|RESOURCE_EXHAUSTED|overload/i.test(m)) return 'Το Gemini είναι απασχολημένο ή έφτασες το δωρεάν όριο. Περίμενε 1-2 λεπτά και πάτα «Δοκίμασε ξανά».';
+  if (/JSON|Unexpected token/i.test(m)) return 'Το Gemini απάντησε σε ακατάλληλη μορφή. Πάτα «Δοκίμασε ξανά»· συνήθως περνά με δεύτερη προσπάθεια.';
+  return m;
+}
+let lastPrimary = null;
+async function reportText(e) {
+  const info = (await window.api.call('app:info')).data || {};
+  return `Αναφορά προβλήματος — Βοηθός Εργασιών ${info.version || ''} (${info.platform || ''}, Electron ${info.electron || ''})\nΒήμα: ${(S.step || 0) + 1} (${STEPS[S.step] || ''})\nΣφάλμα: ${(e && e.message) || e}\nΠρόσφατες ενέργειες:\n` + feed.slice(-15).map((f) => `${f.t} ${f.m}`).join('\n');
+}
+function showErr(e) {
+  status('Σφάλμα'); const d = document.createElement('div'); d.className = 'err';
+  const raw = (e && e.message) || String(e);
+  d.innerHTML = `<b>${esc(friendly(raw))}</b>${friendly(raw) !== raw ? `<br><small>${esc(raw)}</small>` : ''}<div class="row" style="margin-top:8px;gap:8px">${lastPrimary ? '<button class="small" id="eRetry" style="flex:0 0 auto">↻ Δοκίμασε ξανά</button>' : ''}<button class="sec small" id="eRep" style="flex:0 0 auto">📋 Αντιγραφή αναφοράς προβλήματος</button></div>`;
+  view.prepend(d); view.scrollTop = 0;
+  const r = d.querySelector('#eRetry'); if (r) r.onclick = () => { d.remove(); lastPrimary(); };
+  d.querySelector('#eRep').onclick = async (ev) => { try { await navigator.clipboard.writeText(await reportText(e)); ev.target.textContent = '✓ Αντιγράφηκε· στείλ’ το μου'; } catch { ev.target.textContent = 'Δεν αντιγράφηκε'; } };
+}
+
+let saveT;
+function persist() { clearTimeout(saveT); saveT = setTimeout(() => window.api.call('draft:save', S), 400); }
+
+function renderNav() {
+  const mx = Math.max(S.maxStep || 0, S.step);
+  $('#steps').innerHTML = STEPS.map((t, i) => `<span class="s ${i === S.step ? 'on' : i < S.step ? 'done' : ''}" ${i <= mx && i !== S.step ? `data-go="${i}" style="cursor:pointer"` : ''}>${i + 1}. ${t}</span>`).join('');
+  $('#steps').querySelectorAll('[data-go]').forEach((el) => el.onclick = () => { if (!busy) go(+el.dataset.go); });
+}
+function go(n) { S.step = n; S.maxStep = Math.max(S.maxStep || 0, n); persist(); render(); }
+function render() {
+  renderNav(); view.scrollTop = 0;
+  [stepTopic, stepResearch, stepOutline, stepText, stepImages, stepFiles][S.step]();
+}
+function bar(back, nextLabel, nextFn, nextClass = '') {
+  const d = document.createElement('div'); d.className = 'bar';
+  d.innerHTML = `<button class="sec" id="bBack" ${back ? '' : 'style="visibility:hidden"'}>← Πίσω</button><button id="bNext" class="${nextClass}">${nextLabel}</button>`;
+  view.appendChild(d);
+  if (back) $('#bBack').onclick = () => go(S.step - 1);
+  $('#bNext').onclick = nextFn; lastPrimary = nextFn;
+}
+const bind = (id, key, num) => { const el = $('#' + id); el.oninput = () => { S[key] = num ? +el.value : el.type === 'checkbox' ? el.checked : el.value; persist(); }; };
+
+/* ---------- Βήμα 1: Θέμα ---------- */
+function stepTopic() {
+  const p = settings.profile || {};
+  view.innerHTML = `
+  <h1>Τι εργασία έχεις να κάνεις;</h1>
+  <p class="hint">Γράψε το θέμα και ό,τι σου είπε ο εκπαιδευτής. Όσο πιο αναλυτικά, τόσο καλύτερο το αποτέλεσμα.</p>
+  <label>Θέμα εργασίας</label><input type="text" id="topic" value="${esc(S.topic)}" placeholder="π.χ. Ασφάλεια και υγιεινή στον χώρο εργασίας">
+  <label>Οδηγίες του εκπαιδευτή (αν υπάρχουν)</label><textarea id="instructions" placeholder="έκταση, δομή, τι πρέπει να περιέχει, προθεσμία…">${esc(S.instructions)}</textarea>
+  <label>Δική σου εμπειρία ή στοιχεία που θέλεις να μπουν (προαιρετικό αλλά πολύ βοηθά)</label>
+  <textarea id="myNotes" placeholder="π.χ. «δουλεύω σε ... και βλέπω ότι ...», παραδείγματα από την πρακτική σου άσκηση">${esc(S.myNotes)}</textarea>
+  <div class="card"><b>Σημειώσεις του μαθήματος</b> <span class="hint">(προαιρετικό: pdf, docx, pptx, txt· η εργασία θα βασιστεί κυρίως σε αυτές)</span>
+    <div id="cn"></div><button class="sec" id="cnAdd" style="margin-top:8px">+ Πρόσθεσε αρχεία…</button></div>
+  <div class="row">
+    <div><label>Σελίδες Word (περίπου)</label><input type="number" id="pages" min="2" max="40" value="${S.pages}"></div>
+    <div><label>Διαφάνειες PowerPoint</label><input type="number" id="slideCount" min="4" max="30" value="${S.slideCount}"></div>
+    <div><label>Διάρκεια παρουσίασης (λεπτά)</label><input type="number" id="minutes" min="2" max="60" value="${S.minutes}"></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="wantWord" ${S.wantWord ? 'checked' : ''}> Θέλω αρχείο Word</label>
+  <label class="chk"><input type="checkbox" id="wantPpt" ${S.wantPpt ? 'checked' : ''}> Θέλω αρχείο PowerPoint (και σημειώσεις παρουσίασης)</label>
+  <label class="chk"><input type="checkbox" id="wantPdf" ${S.wantPdf ? 'checked' : ''}> Θέλω και PDF του Word <small>(χρειάζεται εγκατεστημένο Word)</small></label>
+  <label class="chk"><input type="checkbox" id="wantGlossary" ${S.wantGlossary ? 'checked' : ''}> Γλωσσάριο όρων στο τέλος του Word</label>
+  <div class="card"><b>Λογότυπο σχολής</b> <span class="hint">(μπαίνει πάντα στο Word και στο PowerPoint)</span>
+    <div class="row" style="align-items:center;margin-top:8px"><img id="logoPrev" alt="" style="max-height:70px;max-width:200px;flex:0 0 auto;display:none"><span id="logoTxt" class="hint">Δεν έχει επιλεγεί λογότυπο.</span><button class="sec" id="logoBtn" style="flex:0 0 auto">Επιλογή αρχείου…</button></div></div>
+  <details open><summary>Στοιχεία εξωφύλλου (αποθηκεύονται για τις επόμενες εργασίες)</summary>
+    <div class="row"><div><label>Ονοματεπώνυμο</label><input type="text" id="pName" value="${esc(p.name)}"></div>
+    <div><label>ΣΑΕΚ (όνομα σχολής)</label><input type="text" id="pSchool" value="${esc(p.school)}"></div></div>
+    <div class="row"><div><label>Ειδικότητα</label><input type="text" id="pSpec" value="${esc(p.specialty)}"></div>
+    <div><label>Μάθημα</label><input type="text" id="pCourse" value="${esc(p.course)}"></div></div>
+    <div class="row"><div><label>Εκπαιδευτής</label><input type="text" id="pInstr" value="${esc(p.instructor)}"></div>
+    <div><label>Εξάμηνο / Τμήμα</label><input type="text" id="pSem" value="${esc(p.semester)}"></div></div>
+  </details>`;
+  ['topic', 'instructions', 'myNotes'].forEach((k) => bind(k, k));
+  bind('pages', 'pages', true); bind('slideCount', 'slideCount', true); bind('minutes', 'minutes', true); bind('wantWord', 'wantWord'); bind('wantPpt', 'wantPpt'); bind('wantPdf', 'wantPdf'); bind('wantGlossary', 'wantGlossary');
+  $('#pCourse').onchange = () => { const c = ((settings.courses || {})[$('#pCourse').value.trim()]); if (c && !S.topic.trim()) { Object.assign(S, c); stepTopic(); status('Φόρτωσα τις αποθηκευμένες ρυθμίσεις του μαθήματος.'); } };
+  ['pName', 'pSchool', 'pSpec', 'pCourse', 'pInstr', 'pSem'].forEach((id) => { $('#' + id).oninput = () => { clearTimeout(window.__pt); window.__pt = setTimeout(saveProfile, 500); }; });
+  const drawCN = () => {
+    const tot = S.courseNotes.filter((n) => n.use).reduce((x, n) => x + n.chars, 0);
+    $('#cn').innerHTML = S.courseNotes.map((n, i) => `<div class="src"><input type="checkbox" data-c="${i}" ${n.use ? 'checked' : ''}><span style="flex:1">${esc(n.name)} <small>(${n.chars.toLocaleString('el-GR')} χαρακτήρες)</small>${n.error ? `<br><small style="color:#a33">${esc(n.error)}</small>` : ''}</span><button class="sec small" data-x="${i}">✕</button></div>`).join('')
+      + (tot > 40000 ? '<div class="warn">Οι σημειώσεις είναι πολλές· θα χρησιμοποιηθούν τα πρώτα ~40.000 χαρακτήρες συνολικά.</div>' : '');
+    $('#cn').querySelectorAll('[data-c]').forEach((c) => c.onchange = () => { S.courseNotes[+c.dataset.c].use = c.checked; persist(); drawCN(); });
+    $('#cn').querySelectorAll('[data-x]').forEach((b) => b.onclick = () => { S.courseNotes.splice(+b.dataset.x, 1); persist(); drawCN(); });
+  };
+  drawCN();
+  $('#cnAdd').onclick = async () => { const r = await window.api.call('notes:pick'); if (r.ok && r.data.length) { S.courseNotes.push(...r.data); persist(); drawCN(); } };
+  const showLogo = async () => { const d = (await window.api.call('logo:get')).data; $('#logoPrev').style.display = d ? '' : 'none'; if (d) { $('#logoPrev').src = d; $('#logoTxt').textContent = ''; } };
+  showLogo();
+  $('#logoBtn').onclick = async () => { const r = await window.api.call('logo:pick'); if (r.ok && r.data) showLogo(); };
+  const validate = async () => {
+    if (!(await window.api.call('logo:get')).data) { showErr(new Error('Διάλεξε πρώτα το λογότυπο της σχολής.')); return false; }
+    if (!S.topic.trim()) { showErr(new Error('Γράψε πρώτα το θέμα.')); return false; }
+    if (!settings.hasKey) { openSettings('Πρώτα βάλε το κλειδί Gemini.'); return false; }
+    if (!S.wantWord && !S.wantPpt) { showErr(new Error('Διάλεξε Word ή PowerPoint.')); return false; }
+    await saveProfile();
+    const cn = (settings.profile || {}).course; if (cn) { const courses = { ...(settings.courses || {}), [cn]: { pages: S.pages, slideCount: S.slideCount, minutes: S.minutes, wantWord: S.wantWord, wantPpt: S.wantPpt, wantPdf: S.wantPdf, wantGlossary: S.wantGlossary, instructions: S.instructions } }; await window.api.call('settings:set', { courses }); settings.courses = courses; }
+    return true;
+  };
+  const hint = document.createElement('p'); hint.className = 'hint'; hint.style.marginTop = '14px';
+  hint.innerHTML = '<b>Αυτόματα:</b> κάνω έρευνα σε επιστημονικές βάσεις και στο ίντερνετ, γράφω, ελέγχω και διαλέγω φωτογραφίες· εσύ διαβάζεις και διορθώνεις στο τέλος.<br><b>Βήμα-βήμα:</b> εγκρίνεις κάθε στάδιο ξεχωριστά.';
+  view.appendChild(hint);
+  bar(false, '⚡ Κάνε τα όλα αυτόματα →', async () => { if (await validate()) autoRun(); });
+  const sb = $('#bBack'); sb.style.visibility = 'visible'; sb.textContent = 'Βήμα-βήμα'; sb.onclick = async () => { if (await validate()) { go(1); doResearch(); } };
+}
+async function saveProfile() {
+  if (!$('#pName')) return;
+  const profile = { name: $('#pName').value, school: $('#pSchool').value, specialty: $('#pSpec').value, course: $('#pCourse').value, instructor: $('#pInstr').value, semester: $('#pSem').value };
+  settings.profile = profile;
+  await window.api.call('settings:set', { profile });
+}
+
+/* ---------- Βήμα 2: Έρευνα ---------- */
+function jobBase() {
+  return { topic: S.topic, instructions: S.instructions, myNotes: S.myNotes, pages: S.pages, slideCount: S.slideCount, minutes: S.minutes,
+    profile: settings.profile || {}, courseNotes: S.courseNotes, notes: S.notes, sources: S.sources, title: S.title, sections: S.sections };
+}
+async function doResearch(extra) {
+  view.innerHTML = '<h1>Ψάχνω πηγές…</h1><p class="hint">Ψάχνω σε επιστημονικές βάσεις (OpenAlex, PubMed) και στο ίντερνετ, και ελέγχω ποιες πηγές είναι αξιόπιστες. Παίρνει περίπου ένα με δύο λεπτά.</p>';
+  try { await researchCore(extra); stepResearch(); } catch (e) { stepResearch(); showErr(e); }
+}
+async function researchCore(extra) {
+  const r = await call('research', { ...jobBase(), extra }, 'Αναζήτηση σε επιστημονικές βάσεις και στο ίντερνετ…');
+  S.notes = r.notes; S.sources = r.sources; S.scholarInfo = { count: r.scholarCount, err: r.scholarErr, searched: r.searched }; persist();
+}
+const REL = { scholar: '🎓', high: '🏛', medium: '🌐', low: '⚠' };
+function stepResearch() {
+  renderNav();
+  const si = S.scholarInfo || {};
+  const nS = S.sources.filter((s) => s.kind === 'scholar').length;
+  view.innerHTML = `
+  <h1>Έρευνα και πηγές</h1>
+  <p class="hint">Βρήκα <b>${nS}</b> επιστημονικά άρθρα και <b>${S.sources.length - nS}</b> ιστοσελίδες. Οι πηγές με 🎓 και 🏛 είναι οι πιο αξιόπιστες· οι ⚠ είναι ξετσεκαρισμένες.</p>
+  ${si.searched === false ? '<div class="warn">Η αναζήτηση στο ίντερνετ ήταν απασχολημένη· οι σημειώσεις βγήκαν χωρίς ιστοσελίδες. Πάτα «Ξανά έρευνα» σε λίγο.</div>' : ''}
+  ${!nS ? `<div class="warn">Δεν βρέθηκαν επιστημονικά άρθρα${si.err ? ' (' + esc(si.err) + ')' : ''}. Για καλύτερη εργασία δοκίμασε «Ξανά έρευνα» ή πρόσθεσε δική σου πηγή.</div>` : ''}
+  ${S.sources.length ? '' : '<div class="warn">⚠ Δεν βρέθηκαν πηγές. Χωρίς πηγές η εργασία δεν θα έχει παραπομπές και θα χρειαστεί να βάλεις μόνος σου βιβλιογραφία.</div>'}
+  <div id="srcs">${S.sources.map((s, i) => `<div class="card" style="padding:8px 12px"><label class="chk" style="margin:0;align-items:flex-start"><input type="checkbox" data-i="${i}" ${s.use ? 'checked' : ''}><span style="flex:1">${REL[s.rel] || ''} <b>${esc(s.kind === 'scholar' ? s.title : (s.title || s.uri))}</b><br><small>${s.kind === 'scholar' ? esc((s.authors || []).slice(0, 3).join(', ') + ' (' + (s.year || '') + '), ' + (s.journal || '') + ' · ' + s.db + (s.cites ? ' · ' + s.cites + ' αναφορές' : '')) : esc(s.relLabel || '')}${s.offTopic ? ' · ⚠ μάλλον άσχετο με το θέμα' : ''}${s.alive === false ? ' · ❌ ο σύνδεσμος δεν ανοίγει' : s.alive === true ? ' · ✅ ο σύνδεσμος ανοίγει' : ''}</small>
+    <br><a href="${esc(s.uri)}" target="_blank" style="font-size:13px">άνοιγμα πηγής</a></span></label>${s.abstract ? `<details><summary style="font-weight:500;font-size:14px">Περίληψη</summary><small>${esc(s.abstract.slice(0, 900))}</small></details>` : ''}</div>`).join('')}</div>
+  <details><summary>+ Πρόσθεσε δική σου πηγή</summary><div class="row"><input type="text" id="addT" placeholder="Τίτλος (π.χ. βιβλίο του μαθήματος)"><input type="text" id="addU" placeholder="Σύνδεσμος ή αναφορά"><button class="sec" id="addS" style="flex:0 0 auto">Πρόσθεση</button></div></details>
+  <label>Σημειώσεις έρευνας (μπορείς να τις αλλάξεις)</label><textarea id="notes" class="tall">${esc(S.notes)}</textarea>
+  <label>Ξαναψάξε με άλλη κατεύθυνση (προαιρετικό)</label>
+  <div class="row"><input type="text" id="extra" placeholder="π.χ. περισσότερα για την Ελλάδα, ή εστίασε στα μέτρα προστασίας"><button class="sec" id="redo" style="flex:0 0 auto">Ξανά έρευνα</button></div>`;
+  $('#notes').oninput = (e) => { S.notes = e.target.value; persist(); };
+  view.querySelectorAll('[data-i]').forEach((c) => c.onchange = () => { S.sources[+c.dataset.i].use = c.checked; persist(); });
+  $('#addS').onclick = () => { const t = $('#addT').value.trim(), u = $('#addU').value.trim(); if (!t && !u) return; S.sources.unshift({ kind: 'web', title: t || u, uri: u, use: true, rel: 'medium', relLabel: 'Δική σου πηγή' }); persist(); stepResearch(); };
+  $('#redo').onclick = () => doResearch($('#extra').value);
+  bar(true, 'Φτιάξε το περίγραμμα →', async () => {
+    if (!S.notes.trim()) return showErr(new Error('Οι σημειώσεις είναι κενές.'));
+    try { await outlineCore(); go(2); } catch (e) { showErr(e); }
+  });
+}
+async function outlineCore() {
+  const r = await call('outline', jobBase(), 'Φτιάχνω περίγραμμα…');
+  S.title = r.title; S.sections = r.sections.map((s) => ({ ...s, text: '' })); S.chosenImages = {}; S.review = null; S.slides = []; S.speech = null; S.imagesAuto = false;
+  Object.keys(imgCache).forEach((k) => delete imgCache[k]);
+}
+
+/* ---------- Βήμα 3: Περίγραμμα ---------- */
+const ANGLES = [['', 'Αυτόματα'], ['theory', 'Θεωρητικά'], ['example', 'Με παραδείγματα'], ['compare', 'Με σύγκριση'], ['practical', 'Πρακτικά βήματα']];
+const isConcl = (s) => /συμπερασμ/i.test(s.heading || '');
+function insertSection(sec) {
+  const ns = { ...sec, text: '', angle: '' };
+  const k = S.sections.findIndex(isConcl);
+  if (k >= 0) S.sections.splice(k, 0, ns); else S.sections.push(ns);
+  persist();
+}
+function stepOutline() {
+  view.innerHTML = `<h1>Περίγραμμα</h1><p class="hint">Έτσι θα χωριστεί η εργασία. Μπορείς να αλλάξεις τίτλους, σημεία, σειρά και τρόπο γραφής, ή να ζητήσεις προτάσεις.</p>
+  <label>Τίτλος εργασίας</label><input type="text" id="title" value="${esc(S.title)}">
+  <div class="card" style="margin-top:12px"><b>💡 Προτάσεις</b>
+    <div class="row" style="margin-top:8px"><button class="sec" id="bStruct">Δες 3 διαφορετικές δομές</button><button class="sec" id="bNext">Τι να προσθέσω ακόμη;</button></div>
+    <div id="sugg"></div></div>
+  <div id="secs"></div>
+  <div class="card"><b>+ Δική σου ενότητα</b><p class="hint">Γράψε μόνο τον τίτλο· τα σημεία συμπληρώνονται αυτόματα.</p>
+    <div class="row"><input type="text" id="myHead" placeholder="π.χ. Μέτρα πρόληψης στον χώρο εργασίας"><button id="addMine" style="flex:0 0 auto">Πρόσθεσε</button></div></div>`;
+  $('#title').oninput = (e) => { S.title = e.target.value; persist(); };
+  const wrap = $('#secs');
+  const draw = () => {
+    wrap.innerHTML = S.sections.map((s, i) => `<div class="card secbox"><div class="col">
+      <input type="text" data-h="${i}" value="${esc(s.heading)}" style="font-weight:700">
+      <textarea data-p="${i}" style="min-height:70px;margin-top:6px">${esc(s.points.join('\n'))}</textarea>
+      <div class="row" style="margin-top:6px;align-items:center"><small style="flex:0 0 auto">Τρόπος γραφής:</small><select data-a="${i}" style="flex:1">${ANGLES.map(([v, l]) => `<option value="${v}" ${s.angle === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="sec small" data-fill="${i}" style="flex:0 0 auto" title="Συμπλήρωσε τα σημεία από τον τίτλο">✨ Σημεία</button></div></div>
+      <div><button class="sec small" data-up="${i}">↑</button><br><button class="sec small" data-dn="${i}" style="margin-top:4px">↓</button><br><button class="sec small" data-del="${i}" style="margin-top:4px">✕</button></div></div>`).join('');
+    wrap.querySelectorAll('[data-h]').forEach((el) => el.oninput = () => { S.sections[+el.dataset.h].heading = el.value; persist(); });
+    wrap.querySelectorAll('[data-p]').forEach((el) => el.oninput = () => { S.sections[+el.dataset.p].points = el.value.split('\n').filter(Boolean); persist(); });
+    wrap.querySelectorAll('[data-a]').forEach((el) => el.onchange = () => { S.sections[+el.dataset.a].angle = el.value; persist(); });
+    wrap.querySelectorAll('[data-fill]').forEach((b) => b.onclick = async () => { const i = +b.dataset.fill; try { const f = await call('fillSection', { job: jobBase(), heading: S.sections[i].heading }, 'Συμπληρώνω τα σημεία…'); Object.assign(S.sections[i], { points: f.points, imageQuery: f.imageQuery, imageQuery2: f.imageQuery2, diagramIdea: f.diagramIdea }); persist(); draw(); } catch (e) { showErr(e); } });
+    const mv = (i, d) => { const j = i + d; if (j < 0 || j >= S.sections.length) return; [S.sections[i], S.sections[j]] = [S.sections[j], S.sections[i]]; persist(); draw(); };
+    wrap.querySelectorAll('[data-up]').forEach((b) => b.onclick = () => mv(+b.dataset.up, -1));
+    wrap.querySelectorAll('[data-dn]').forEach((b) => b.onclick = () => mv(+b.dataset.dn, 1));
+    wrap.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { S.sections.splice(+b.dataset.del, 1); persist(); draw(); });
+  };
+  draw();
+  $('#addMine').onclick = async () => {
+    const h = $('#myHead').value.trim(); if (!h) return;
+    try { const f = await call('fillSection', { job: jobBase(), heading: h }, 'Συμπληρώνω την ενότητά σου…'); insertSection(f); $('#myHead').value = ''; draw(); } catch (e) { showErr(e); }
+  };
+  $('#bNext').onclick = async () => {
+    try {
+      const r = await call('nextSuggestions', jobBase(), 'Σκέφτομαι ενότητες που λείπουν…');
+      $('#sugg').innerHTML = r.map((o, k) => `<div class="card" style="margin-top:8px"><b>${esc(o.section.heading)}</b><br><small>${esc(o.why)}</small><br><small>${o.section.points.map(esc).join(' · ')}</small><br><button class="sec small" data-add="${k}" style="margin-top:6px">+ Πρόσθεσε</button></div>`).join('') || '<p class="hint">Δεν βρήκα κάτι που λείπει.</p>';
+      $('#sugg').querySelectorAll('[data-add]').forEach((b) => b.onclick = () => { insertSection(r[+b.dataset.add].section); b.disabled = true; b.textContent = '✓ Προστέθηκε'; draw(); });
+    } catch (e) { showErr(e); }
+  };
+  $('#bStruct').onclick = async () => {
+    try {
+      const r = await call('structures', jobBase(), 'Σκέφτομαι διαφορετικές δομές…');
+      $('#sugg').innerHTML = r.map((o, k) => `<div class="card" style="margin-top:8px"><b>${esc(o.name)}</b><br><small>${esc(o.desc)}</small><ol style="margin:6px 0 6px 20px;font-size:14px">${o.sections.map((s) => '<li>' + esc(s.heading) + '</li>').join('')}</ol><button class="sec small" data-pick="${k}">Διάλεξε αυτή τη δομή</button></div>`).join('');
+      $('#sugg').querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => {
+        if (S.sections.some((s) => s.text) && !confirm('Η νέα δομή θα αντικαταστήσει τις ενότητες και το κείμενο που έχεις ήδη γράψει. Συνέχεια;')) return;
+        S.sections = r[+b.dataset.pick].sections.map((s) => ({ ...s, text: '', angle: '' })); S.chosenImages = {}; S.review = null; S.slides = []; S.speech = null; S.coverage = null; S.imagesAuto = false; persist(); $('#sugg').innerHTML = ''; draw();
+      });
+    } catch (e) { showErr(e); }
+  };
+  bar(true, 'Γράψε το κείμενο →', () => { if (!S.sections.length) return showErr(new Error('Χρειάζεται τουλάχιστον μία ενότητα.')); go(3); writeAll(); });
+}
+
+/* ---------- Βήμα 4: Κείμενο ---------- */
+async function writeSection(i) {
+  S.slides = []; S.speech = null; S.sections[i].text = await call('section', { job: jobBase(), idx: i }, `Γράφω την ενότητα ${i + 1} από ${S.sections.length}…`);
+  persist();
+}
+async function writeAll() {
+  stepText();
+  for (let i = 0; i < S.sections.length; i++) {
+    if (S.sections[i].text) continue;
+    try { await writeSection(i); stepText(true); } catch (e) { showErr(e); return; }
+  }
+  status('Το κείμενο είναι έτοιμο. Ξεκινά ο αυτόματος έλεγχος…'); stepText(true);
+  await polish();
+}
+// Αυτόματος έλεγχος και διόρθωση σε όλο το κείμενο, σε κύκλους, μέχρι να μην μείνουν παρατηρήσεις (ή να μην βελτιώνεται άλλο)
+let inAuto = false;
+async function polish() {
+  const MAX = 4; let prev = Infinity, stall = 0, rounds = 0;
+  for (let round = 0; round <= MAX; round++) {
+    try {
+      const r = await call('review', jobBase(), `Αυτόματος έλεγχος όλου του κειμένου (κύκλος ${round + 1})…`);
+      S.review = r.map((x) => ({ ...x, on: x.category !== 'ΕΛΕΓΧΟΣ' })); persist();
+    } catch (e) { if (round === 0) showErr(e); break; }
+    const todo = S.review.filter((x) => x.on);
+    if (!todo.length || round === MAX) break;
+    stall = todo.length >= prev ? stall + 1 : 0; prev = todo.length;
+    if (stall >= 2) break;
+    const by = {}; todo.forEach((x) => (by[x.sectionIndex] = by[x.sectionIndex] || []).push(x));
+    for (const idx of Object.keys(by)) {
+      try { S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Διορθώνω την ενότητα ${+idx + 1} (κύκλος ${round + 1})…`); } catch {}
+    }
+    S.slides = []; S.speech = null; rounds++; persist(); if (S.step === 3 && !inAuto) stepText(true);
+  }
+  S.rounds = (S.rounds || 0) + rounds;
+  if (String(S.instructions || '').trim()) { try { S.coverage = await call('coverage', jobBase(), 'Έλεγχος κάλυψης των οδηγιών του εκπαιδευτή…'); } catch {} }
+  persist();
+  if (S.step === 3 && !inAuto) stepText(true);
+  return rounds;
+}
+async function runReview() {
+  try {
+    const r = await call('review', jobBase(), 'Έλεγχος ποιότητας (πηγές, επαναλήψεις, υπερβολές, ορθογραφία)…');
+    S.review = r.map((x) => ({ ...x, on: !['ΕΛΕΓΧΟΣ'].includes(x.category) })); persist(); stepText(true);
+  } catch (e) { showErr(e); }
+}
+async function fixSelected() {
+  const sel = (S.review || []).filter((x) => x.on);
+  if (!sel.length) return;
+  const by = {};
+  sel.forEach((x) => (by[x.sectionIndex] = by[x.sectionIndex] || []).push(x));
+  try {
+    for (const idx of Object.keys(by)) {
+      S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Διορθώνω την ενότητα ${+idx + 1}…`);
+    }
+    S.slides = []; S.speech = null; persist();
+    await runReview();
+  } catch (e) { showErr(e); }
+}
+function coveragePanel() {
+  if (!S.coverage || !S.coverage.length) return '';
+  const ic = { ok: '✅', partial: '🟡', missing: '❌' };
+  return `<div class="card"><b>📋 Κάλυψη των οδηγιών του εκπαιδευτή</b>${S.coverage.map((c) => `<div style="margin:5px 0">${ic[c.status]} ${esc(c.req)}<br><small>${esc(c.note)}</small></div>`).join('')}</div>`;
+}
+async function secondOpinion() {
+  try {
+    const r = await call('review', { ...jobBase(), alt: true }, 'Δεύτερη γνώμη από άλλο μοντέλο…');
+    const have = new Set((S.review || []).map((x) => x.sectionIndex + '|' + (x.quote || '').slice(0, 25)));
+    const extra = r.filter((x) => x.source === 'ai' && !have.has(x.sectionIndex + '|' + (x.quote || '').slice(0, 25))).map((x) => ({ ...x, on: true, category: x.category }));
+    S.review = [...(S.review || []), ...extra]; persist(); stepText(true);
+    status(extra.length ? `Η δεύτερη γνώμη βρήκε ${extra.length} νέες παρατηρήσεις.` : 'Η δεύτερη γνώμη δεν βρήκε κάτι επιπλέον.');
+  } catch (e) { showErr(e); }
+}
+function reviewPanel() {
+  const r = S.review;
+  if (!r.length) return '<div class="card"><b>✅ Έλεγχος ποιότητας:</b> δεν βρέθηκαν σημαντικά προβλήματα. Διάβασε πάντως το κείμενο.<br><button class="sec small" id="reRev" style="margin-top:8px">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2" style="margin-top:8px">🔎 Δεύτερη γνώμη</button></div>';
+  return `<div class="card"><b>🔍 Έλεγχος ποιότητας: ${r.length} παρατηρήσεις</b><p class="hint">Τσέκαρε όσες θες να διορθωθούν αυτόματα. Οι «ΕΛΕΓΧΟΣ» τις επαληθεύεις εσύ.</p>
+    ${r.map((x, i) => `<label class="chk" style="align-items:flex-start"><input type="checkbox" data-r="${i}" ${x.on ? 'checked' : ''}><span><b>${esc(x.category)}</b> · ενότητα ${x.sectionIndex + 1}${x.quote ? ` · «${esc(x.quote)}»` : ''}<br><small>${esc(x.problem)} <i>→ ${esc(x.fix)}</i></small></span></label>`).join('')}
+    <button id="fixSel" class="ok small" style="margin-top:8px">Διόρθωσε τα επιλεγμένα</button> <button class="sec small" id="reRev">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2">🔎 Δεύτερη γνώμη</button></div>`;
+}
+const paras = (t) => String(t || '').split(/\n\s*\n/).filter((x) => x.trim());
+const MODES = [['simple', 'Πιο απλά'], ['short', 'Πιο σύντομα'], ['example', 'Με παράδειγμα'], ['formal', 'Πιο επίσημα']];
+function stepText(keepScroll) {
+  const y = view.scrollTop;
+  renderNav();
+  const marks = S.sections.reduce((n, s) => n + ((s.text || '').match(/\[\[ΕΛΕΓΧΟΣ/g) || []).length, 0);
+  view.innerHTML = `<h1>Κείμενο</h1><p class="hint">Διάβασε κάθε παράγραφο. Με τα κουμπιά κάτω από κάθε παράγραφο την ξαναγράφεις πιο απλά, πιο σύντομα, με παράδειγμα ή πιο επίσημα. Τα σημεία <b>[[ΕΛΕΓΧΟΣ: …]]</b> θέλουν δική σου επαλήθευση· στο Word βγαίνουν κίτρινα.</p>
+  ${marks ? `<div class="warn">⚠ ${marks} σημεία περιμένουν έλεγχο.</div>` : ''}
+  ${S.review ? reviewPanel() : ''}
+  ${coveragePanel()}
+  ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b>
+    ${s.text ? paras(s.text).map((pt, k) => `<textarea data-t="${i}" data-k="${k}" style="width:100%;margin-top:8px;min-height:60px">${esc(pt)}</textarea>${pt.trim().startsWith('|') ? '' : `<div class="row" style="gap:6px;margin-top:2px">${MODES.map(([m, l]) => `<button class="sec small" data-rw="${i}:${k}:${m}" style="flex:0 0 auto">${l}</button>`).join('')}</div>`}`).join('')
+      + `<div class="row" style="margin-top:8px;align-items:center"><select data-ang="${i}" style="flex:0 0 auto">${ANGLES.map(([v, l]) => `<option value="${v}" ${s.angle === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="sec small" data-re="${i}" style="flex:0 0 auto">↻ Ξανάγραψε όλη την ενότητα</button></div>` : '<p class="hint">Γράφεται…</p>'}</div>`).join('')}`;
+  const grow = (el) => { el.style.height = 'auto'; el.style.height = Math.max(60, el.scrollHeight + 4) + 'px'; };
+  view.querySelectorAll('[data-t]').forEach((el) => { grow(el); el.oninput = () => {
+    grow(el); const i = +el.dataset.t; const ps = paras(S.sections[i].text); ps[+el.dataset.k] = el.value; S.sections[i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); }; });
+  view.querySelectorAll('[data-rw]').forEach((b) => b.onclick = async () => {
+    const [i, k, mode] = b.dataset.rw.split(':'); const ps = paras(S.sections[+i].text);
+    try { ps[+k] = await call('rewrite', { job: jobBase(), idx: +i, text: ps[+k], mode }, 'Ξαναγράφω την παράγραφο…'); S.sections[+i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); stepText(true); } catch (e) { showErr(e); }
+  });
+  view.querySelectorAll('[data-ang]').forEach((el) => el.onchange = () => { S.sections[+el.dataset.ang].angle = el.value; persist(); });
+  view.querySelectorAll('[data-r]').forEach((c) => c.onchange = () => { S.review[+c.dataset.r].on = c.checked; persist(); });
+  if ($('#fixSel')) $('#fixSel').onclick = fixSelected;
+  if ($('#reRev')) $('#reRev').onclick = async () => { await polish(); };
+  if ($('#op2')) $('#op2').onclick = secondOpinion;
+  view.querySelectorAll('[data-re]').forEach((b) => b.onclick = async () => { try { await writeSection(+b.dataset.re); stepText(); } catch (e) { showErr(e); } });
+  bar(true, 'Φωτογραφίες →', () => {
+    if (S.sections.some((s) => !s.text)) return showErr(new Error('Περίμενε να γραφτούν όλες οι ενότητες.'));
+    go(4);
+  });
+  if (keepScroll) view.scrollTop = y;
+}
+
+/* ---------- Βήμα 5: Φωτογραφίες ---------- */
+const imgCache = {};
+const isEdge = (s) => /^\s*(εισαγωγ|συμπερασμ)/i.test(s.heading || '');
+function queriesOf(s) { return [s.imageQuery, s.imageQuery2].map((x) => (x || '').trim()).filter(Boolean); }
+async function searchFor(i) {
+  const q = queriesOf(S.sections[i]); if (!q.length) return [];
+  const r = await call('images:search', { queries: q }, `Αναζητώ φωτογραφίες για την ενότητα ${i + 1}…`);
+  imgCache[i] = r; return r;
+}
+async function makeDiagram(i) {
+  const d = await call('diagram', { job: jobBase(), idx: i }, `Φτιάχνω σχεδιάγραμμα για την ενότητα ${i + 1}…`);
+  S.chosenImages[i] = d; persist(); return d;
+}
+// Αυτόματη επιλογή: αναζήτηση σε όλες τις ενότητες, επιλογή ~μία ανά δύο σελίδες, σχεδιαγράμματα όπου δεν βρέθηκε φωτογραφία
+async function autoImages() {
+  const el = S.sections.map((s, i) => i).filter((i) => !isEdge(S.sections[i]));
+  for (const i of el) { if (!imgCache[i] && queriesOf(S.sections[i]).length) { try { await searchFor(i); } catch {} } }
+  const have = el.filter((i) => (imgCache[i] || []).length && !S.chosenImages[i]);
+  const K = Math.max(2, Math.ceil(S.pages / 2)) - Object.keys(S.chosenImages).length;
+  const picks = K >= have.length ? have : Array.from({ length: Math.max(0, K) }, (_, k) => have[Math.floor((k * have.length) / K)]);
+  picks.forEach((i) => { S.chosenImages[i] = imgCache[i][0]; });
+  let nd = 0;
+  for (const i of el) {
+    if (nd >= 2 || S.chosenImages[i] || !S.sections[i].diagramIdea) continue;
+    if (Object.keys(S.chosenImages).length >= Math.max(2, Math.ceil(S.pages / 2))) break;
+    try { await makeDiagram(i); nd++; } catch {}
+  }
+  persist();
+}
+function stepImages() {
+  const sel = Object.keys(S.chosenImages).length;
+  view.innerHTML = `<h1>Φωτογραφίες και σχεδιαγράμματα</h1><p class="hint">Διάλεξα αυτόματα ${sel ? sel + ' εικόνες' : 'εικόνες όπου βρέθηκαν'}: ελεύθερες φωτογραφίες (Wikimedia Commons, Openverse) με δημιουργό και άδεια. Έλεγξέ τες· πάτα σε μια εικόνα για να την αλλάξεις ή να την αφαιρέσεις. Το «✨ Σχεδιάγραμμα» φτιάχνει απλό διάγραμμα από το κείμενο της ενότητας (έλεγξέ το πριν το κρατήσεις).</p>
+  <button class="sec" id="autoImg">🔄 Αυτόματη επιλογή ξανά</button>
+  ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b>
+    <div id="cur${i}"></div>
+    <div class="row" style="margin-top:6px"><input type="text" data-q="${i}" value="${esc(s.imageQuery)}" placeholder="όρος αναζήτησης (αγγλικά βρίσκουν περισσότερα)"><button class="sec" data-s="${i}" style="flex:0 0 auto">Αναζήτηση</button><button class="sec" data-d="${i}" style="flex:0 0 auto">✨ Σχεδιάγραμμα</button></div>
+    <div class="grid" id="g${i}"></div></div>`).join('')}`;
+  view.querySelectorAll('[data-q]').forEach((el) => el.oninput = () => { S.sections[+el.dataset.q].imageQuery = el.value; delete imgCache[+el.dataset.q]; persist(); });
+  view.querySelectorAll('[data-s]').forEach((b) => b.onclick = async () => { const i = +b.dataset.s; try { const r = await searchFor(i); drawGrid(i, r); if (!r.length) status('Δεν βρέθηκαν φωτογραφίες· δοκίμασε άλλον όρο.'); } catch (e) { showErr(e); } });
+  view.querySelectorAll('[data-d]').forEach((b) => b.onclick = async () => { const i = +b.dataset.d; try { await makeDiagram(i); drawCur(i); } catch (e) { showErr(e); } });
+  $('#autoImg').onclick = async () => { S.chosenImages = {}; Object.keys(imgCache).forEach((k) => delete imgCache[k]); try { await autoImages(); stepImages(); } catch (e) { showErr(e); } };
+  S.sections.forEach((s, i) => { drawCur(i); if (imgCache[i]) drawGrid(i, imgCache[i]); });
+  bar(true, 'Τελευταίο βήμα →', () => go(5));
+  if (!S.imagesAuto) { S.imagesAuto = true; persist(); autoImages().then(() => { if (S.step === 4) stepImages(); }).catch((e) => showErr(e)); }
+}
+function drawCur(i) {
+  const c = S.chosenImages[i], box = $('#cur' + i); if (!box) return;
+  box.innerHTML = c ? `<div class="row" style="align-items:center;margin-top:6px"><img src="${esc(c.dataUrl || c.thumb)}" alt="" style="max-height:110px;max-width:190px;flex:0 0 auto;border-radius:6px"><small style="flex:1">✅ ${c.kind === 'diagram' ? 'Σχεδιάγραμμα (δικό σου, φτιάχτηκε από το κείμενο)' : esc(c.title) + '<br>' + esc(c.author) + ' · ' + esc(c.license) + ' · ' + esc(c.src || '')}</small><button class="sec small" data-rm="${i}" style="flex:0 0 auto">Αφαίρεση</button></div>` : '';
+  const rm = box.querySelector('[data-rm]'); if (rm) rm.onclick = () => { delete S.chosenImages[i]; persist(); drawCur(i); if (imgCache[i]) drawGrid(i, imgCache[i]); };
+}
+function drawGrid(i, list) {
+  const g = $('#g' + i); if (!g) return;
+  const sel = S.chosenImages[i];
+  g.innerHTML = list.map((im, k) => `<div class="img ${sel && sel.id === im.id ? 'sel' : ''}" data-k="${k}"><img src="${esc(im.thumb)}" alt=""><div>${esc(im.title.slice(0, 40))}</div><div>${esc(im.author.slice(0, 30))} · ${esc(im.license)}</div></div>`).join('');
+  g.querySelectorAll('.img').forEach((el) => el.onclick = () => {
+    const im = list[+el.dataset.k];
+    if (S.chosenImages[i] && S.chosenImages[i].id === im.id) delete S.chosenImages[i]; else S.chosenImages[i] = im;
+    persist(); drawCur(i); drawGrid(i, list);
+  });
+}
+
+/* ---------- Αυτόματη λειτουργία ---------- */
+const AUTO = ['Έρευνα σε επιστημονικές βάσεις και στο ίντερνετ', 'Περίγραμμα', 'Κείμενο', 'Έλεγχος ποιότητας', 'Φωτογραφίες και σχεδιαγράμματα'];
+let stageT0 = 0;
+function autoView(done, failed) {
+  renderNav();
+  let eta = '';
+  if (done === 2 && S.sections.length) {
+    const w = S.sections.filter((s) => s.text).length;
+    if (w > 0) { const per = (Date.now() - stageT0) / w; const left = Math.round(per * (S.sections.length - w) / 1000); eta = ` — υπόλοιπος χρόνος περίπου ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; }
+  }
+  if (done === 2 && !stageT0) stageT0 = Date.now();
+  view.innerHTML = `<h1>Δουλεύω για την εργασία σου…</h1><p class="hint">Στάδιο ${Math.min(done + 1, AUTO.length)} από ${AUTO.length}${eta}. Μπορείς να αφήσεις το παράθυρο ανοιχτό· κάτω φαίνεται αναλυτικά τι κάνω.</p>
+    <div class="card">${AUTO.map((t, i) => `<div style="margin:8px 0;font-size:18px">${i < done ? '✅' : i === done ? (failed ? '❌' : '⏳') : '◻️'} ${t}${i === 2 && i === done && S.sections.length ? ' <small>(' + S.sections.filter((s) => s.text).length + '/' + S.sections.length + ')</small>' : ''}</div>`).join('')}</div>`;
+}
+async function autoRun() {
+  let stage = 0; inAuto = true;
+  try {
+    S.notes = ''; S.sources = []; S.maxStep = 0; S.imagesAuto = true;
+    autoView(0); await researchCore(); persist();
+    stage = 1; autoView(1); await outlineCore();
+    stage = 2; stageT0 = 0; autoView(2);
+    for (let i = 0; i < S.sections.length; i++) { await writeSection(i); autoView(2); }
+    stage = 3; autoView(3); S.step = 3; S.maxStep = 3;
+    await polish();
+    stage = 4; autoView(4); try { await autoImages(); } catch {}
+    inAuto = false; S.step = 3; S.maxStep = 4; persist(); render(); window.api.call('notify', { title: 'Βοηθός Εργασιών', body: 'Το πρώτο σχέδιο της εργασίας είναι έτοιμο για διάβασμα.' });
+    const b = document.createElement('div'); b.className = 'warn'; b.innerHTML = '✅ Έτοιμο το πρώτο σχέδιο. <b>Διάβασε το κείμενο</b>, δες τις παρατηρήσεις του ελέγχου παρακάτω και διόρθωσέ τις. Μετά πάτα «Φωτογραφίες» για να δεις τις εικόνες που διάλεξα και προχώρα στα αρχεία.'; view.prepend(b);
+  } catch (e) {
+    inAuto = false; S.step = Math.min(stage + 1, 3); persist(); autoView(stage, true); showErr(e);
+    const c = document.createElement('div'); c.className = 'card'; c.innerHTML = '<button id="goOn">Συνέχισε χειροκίνητα από εδώ</button>'; view.appendChild(c);
+    $('#goOn').onclick = () => { S.step = stage === 0 ? 1 : Math.min(stage, 3); render(); };
+  }
+}
+
+/* ---------- Βήμα 6: Αρχεία ---------- */
+function stepFiles() {
+  const chosen = Object.keys(S.chosenImages).length;
+  view.innerHTML = `<h1>Δημιουργία αρχείων</h1>
+  <div class="card"><b>${esc(S.title)}</b><p class="hint">${S.sections.length} ενότητες · ${chosen} φωτογραφίες · ${S.sources.filter((s) => s.use).length} πηγές<br>
+  Θα φτιαχτούν: ${[S.wantWord ? 'Word' : '', S.wantPpt ? 'PowerPoint' : ''].filter(Boolean).join(' και ')}</p></div>
+  ${prechecks()}
+  <div id="out"></div>`;
+  bar(true, '✔ Φτιάξε τα αρχεία', buildFiles, 'ok');
+}
+function prechecks() {
+  const p = settings.profile || {}; const w = [];
+  const miss = [['name', 'ονοματεπώνυμο'], ['school', 'όνομα ΣΑΕΚ'], ['course', 'μάθημα'], ['instructor', 'εκπαιδευτής'], ['semester', 'εξάμηνο/τμήμα']].filter(([k]) => !(p[k] || '').trim()).map(([, l]) => l);
+  if (miss.length) w.push('Στο εξώφυλλο λείπουν: ' + miss.join(', ') + ' (θα φαίνονται κίτρινα, συμπλήρωσέ τα στο Word ή στο βήμα 1).');
+  if (!S.sources.some((s) => s.use)) w.push('Δεν υπάρχουν πηγές· η εργασία θα βγει χωρίς παραπομπές. Πρόσθεσε μόνος σου βιβλιογραφία.');
+  const marks = S.sections.reduce((n, s) => n + ((s.text || '').match(/\[\[ΕΛΕΓΧΟΣ/g) || []).length, 0);
+  if (marks) w.push(marks + ' σημεία «ΕΛΕΓΧΟΣ» θα βγουν κίτρινα στο Word για να τα επαληθεύσεις.');
+  const open = (S.review || []).filter((x) => x.on).length;
+  if (open) w.push(open + ' παρατηρήσεις ποιότητας είναι τσεκαρισμένες και δεν έχουν διορθωθεί ακόμη (βήμα 4).');
+  if (!S.review) w.push('Δεν έχει γίνει έλεγχος ποιότητας (βήμα 4).');
+  return w.length ? '<div class="warn"><b>Πριν συνεχίσεις:</b><ul style="margin:6px 0 0 18px">' + w.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '';
+}
+async function buildFiles() {
+  const out = $('#out'); out.innerHTML = '';
+  try {
+    if (S.wantPpt && !S.slides.length) {
+      S.slides = await call('slides', jobBase(), 'Φτιάχνω τις διαφάνειες…');
+      S.slides.forEach((s) => { s.showImage = s.sectionIndex >= 0 && !!S.chosenImages[s.sectionIndex]; });
+      // μία φωτογραφία ανά ενότητα: μόνο στην πρώτη διαφάνεια της ενότητας
+      const seen = new Set(); S.slides.forEach((s) => { if (s.showImage) { if (seen.has(s.sectionIndex)) s.showImage = false; else seen.add(s.sectionIndex); } });
+      persist();
+    }
+    if (S.wantPpt && S.slides.length && !S.speech) {
+      try { S.speech = await call('speech', { ...jobBase(), slides: S.slides }, 'Γράφω τις σημειώσεις παρουσίασης…'); persist(); } catch (e) { showErr(new Error('Οι σημειώσεις παρουσίασης δεν ολοκληρώθηκαν (' + e.message + '). Τα υπόλοιπα αρχεία θα φτιαχτούν κανονικά.')); }
+    }
+    const r = await call('build', { ...jobBase(), wantWord: S.wantWord, wantPpt: S.wantPpt, wantPdf: S.wantPdf, wantGlossary: S.wantGlossary, speech: S.speech, slides: S.slides, chosenImages: S.chosenImages, folder: S.folder, state: { ...S, result: null } }, 'Φτιάχνω τα αρχεία…');
+    S.result = r; S.folder = r.folder; persist();
+    const mins = Math.max(1, Math.round((S.workMs || 0) / 60000));
+    const nTot = (r.kinds ? r.kinds.scholar + r.kinds.web : r.nSources) || 0;
+    const open = (f) => `<button class="sec small" data-of="${esc(f)}" style="flex:0 0 auto">Άνοιγμα</button>`;
+    const todo = [['cover', 'Συμπλήρωσε τα στοιχεία εξωφύλλου που γράφουν «[συμπληρώστε]»'], ['yellow', `Έλεγξε τα κίτρινα σημεία στο Word (${r.checks.length})`], ['cites', `Δες ότι οι παραπομπές [1], [2]… αντιστοιχούν στις ${r.nSources} πηγές της βιβλιογραφίας`], ['num', 'Επαλήθευσε αριθμούς, νόμους και ονόματα με τις πηγές'], ['own', 'Πρόσθεσε δική σου εμπειρία ή παράδειγμα και διόρθωσε ό,τι δεν ακούγεται σαν δικό σου'], ['rule', 'Έλεγξε τις οδηγίες του εκπαιδευτή (έκταση, δομή)'], ...(S.speech ? [['rehearse', 'Κάνε μία πρόβα της παρουσίασης φωναχτά με τις σημειώσεις']] : [])];
+    if (!S.todo) S.todo = {};
+    out.innerHTML = `<div class="card"><b>✅ Έτοιμα!</b><p>Φάκελος: <code>${esc(r.folder)}</code></p>
+      ${r.files.map((f) => `<div class="row" style="align-items:center;margin:4px 0"><span style="flex:1">📄 ${esc(f.split(/[\\/]/).pop())}</span>${open(f)}</div>`).join('')}
+      ${S.wantPdf && !r.pdf ? '<div class="warn">Δεν φτιάχτηκε PDF (χρειάζεται εγκατεστημένο Word). Άνοιξε το Word και διάλεξε Αρχείο → Αποθήκευση ως → PDF.</div>' : ''}
+      ${r.bib ? `<p>📚 Φάκελος «Βιβλιογραφία»: ${r.bib.count} άρθρα (αρχείο .bib για Zotero ή Word, περιλήψεις${r.bib.pdfs ? ', ' + r.bib.pdfs + ' PDF ελεύθερης πρόσβασης' : ''}).</p>` : ''}
+      ${S.speech ? `<p>🎤 Σημειώσεις παρουσίασης: περίπου <b>${Math.floor(S.speech.seconds / 60)}:${String(S.speech.seconds % 60).padStart(2, '0')}</b> λεπτά ομιλίας (στόχος ${S.speech.minutes}).${S.speech.seconds > S.speech.minutes * 66 ? ' <b>⚠ Βγαίνει μεγαλύτερη από το όριο· μείωσε τις διαφάνειες ή κόψε από το σενάριο.</b>' : S.speech.seconds < S.speech.minutes * 40 ? ' Βγαίνει αρκετά πιο σύντομη από τον στόχο.' : ''}</p>` : ''}
+      ${r.backup ? `<p>💾 Αντίγραφο ασφαλείας: <code>${esc(r.backup)}</code></p>` : ''}
+      <button id="openF" style="margin-top:6px">Άνοιγμα φακέλου</button></div>
+      <div class="card"><b>📊 Τι έγινε</b><p>Διασταυρώθηκαν ${S.sources.length} πηγές (${S.sources.filter((s) => s.kind === 'scholar').length} επιστημονικά άρθρα)· ${S.rounds || 0} κύκλοι αυτόματων διορθώσεων· συνολικός χρόνος εργασίας περίπου ${mins} ${mins === 1 ? 'λεπτό' : 'λεπτά'}.</p></div>
+      <div class="card"><b>🛡 Πόσο αξιόπιστη είναι</b><p>Στη βιβλιογραφία: <b>${r.kinds ? r.kinds.scholar : 0}</b> επιστημονικά άρθρα και <b>${r.kinds ? r.kinds.web : 0}</b> ιστοσελίδες (από ${nTot}). Σημεία που θέλουν δική σου επαλήθευση: <b>${r.checks.length}</b>. ${r.cite && r.cite.removedInvalid ? `Αφαιρέθηκαν ${r.cite.removedInvalid} άκυρες παραπομπές. ` : ''}${r.kinds && r.kinds.scholar === 0 ? '<b>⚠ Δεν υπάρχουν επιστημονικές πηγές· στήριξε τα βασικά σημεία σε βιβλίο ή άρθρο του μαθήματος.</b>' : ''}</p></div>
+      <h2>Τι μένει να κάνεις</h2>
+      <div class="card" id="todo">${todo.map(([k, t]) => `<label class="chk"><input type="checkbox" data-td="${k}" ${S.todo[k] ? 'checked' : ''}> ${esc(t)}</label>`).join('')}<p class="hint" id="tdMsg"></p></div>
+      <button class="sec" id="newJob">Νέα εργασία</button>`;
+    out.querySelectorAll('[data-of]').forEach((b) => b.onclick = () => window.api.call('open:file', { file: b.dataset.of }));
+    const upd = () => { const n = todo.filter(([k]) => S.todo[k]).length; $('#tdMsg').textContent = n === todo.length ? '🎉 Όλα έτοιμα για κατάθεση!' : `${n} από ${todo.length} ολοκληρώθηκαν`; };
+    out.querySelectorAll('[data-td]').forEach((c) => c.onchange = () => { S.todo[c.dataset.td] = c.checked; persist(); upd(); });
+    upd();
+    window.api.call('notify', { title: 'Βοηθός Εργασιών', body: 'Τα αρχεία της εργασίας είναι έτοιμα.' });
+    $('#openF').onclick = () => window.api.call('open:folder', { folder: r.folder });
+    $('#newJob').onclick = async () => { await window.api.call('draft:clear'); location.reload(); };
+  } catch (e) { showErr(e); }
+}
+
+/* ---------- Ρυθμίσεις ---------- */
+async function openSettings(msg) {
+  settings = (await window.api.call('settings:get')).data || settings;
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9';
+  d.innerHTML = `<div class="card" style="width:640px;max-height:90vh;overflow:auto;margin:0">
+    <h1>Ρυθμίσεις</h1>${msg ? `<div class="warn">${esc(msg)}</div>` : ''}
+    <label>Κλειδί Gemini (δωρεάν)</label><input type="password" id="sKey" value="${esc(settings.apiKey)}" placeholder="AIza…">
+    <p class="hint">Πώς το παίρνεις: άνοιξε <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>, συνδέσου με λογαριασμό Google και πάτα «Create API key». Αντίγραψέ το εδώ.</p>
+    <button class="sec" id="sTest">Δοκιμή κλειδιού</button> <span id="sRes"></span>
+    <h2>Ύφος γραφής</h2>
+    <label>Επίπεδο</label><select id="sLevel"><option>ΣΑΕΚ (απλό και πρακτικό)</option><option>Πιο επίσημο / ακαδημαϊκό</option><option>Πολύ απλό</option></select>
+    <label>Δείγμα δικού σου κειμένου (προαιρετικό, 1-2 παράγραφοι)</label><textarea id="sSample" placeholder="Επικόλλησε κείμενο που έχεις γράψει εσύ, ώστε οι εργασίες να μοιάζουν με το δικό σου ύφος">${esc(settings.styleSample || '')}</textarea>
+    <button class="sec" id="sStyle">Μάθε το ύφος μου</button>
+    ${settings.styleCard ? `<p class="hint"><b>Ύφος που κρατάω:</b> ${esc(settings.styleCard)}</p>` : ''}
+    <h2>Εμφάνιση και ασφάλεια</h2>
+    <label class="chk"><input type="checkbox" id="sBig" ${settings.bigFont ? 'checked' : ''}> Μεγάλα γράμματα</label>
+    <div class="row" style="align-items:center"><span class="hint" style="flex:1">Αντίγραφο ασφαλείας: ${settings.backupDir ? '<b>' + esc(settings.backupDir) + '</b>' : 'δεν έχει οριστεί'}</span><button class="sec" id="sBk" style="flex:0 0 auto">Διάλεξε φάκελο (π.χ. OneDrive)</button></div>
+    <details><summary>Για προχωρημένους</summary><label>Μοντέλο Gemini</label><input type="text" id="sModel" value="${esc((settings.model && !/^gemini-2\.5/.test(settings.model)) ? settings.model : 'auto')}"></details>
+    <div class="bar"><button class="sec" id="sClose">Κλείσιμο</button><button id="sSave" class="ok">Αποθήκευση</button></div></div>`;
+  document.body.appendChild(d);
+  $('#sLevel', d).value = settings.level || 'ΣΑΕΚ (απλό και πρακτικό)';
+  const sv = async () => {
+    await window.api.call('settings:set', { apiKey: $('#sKey', d).value.trim(), model: $('#sModel', d).value.trim() || 'auto', level: $('#sLevel', d).value, bigFont: $('#sBig', d).checked });
+    document.body.style.zoom = $('#sBig', d).checked ? '1.2' : '1';
+    settings = (await window.api.call('settings:get')).data;
+  };
+  $('#sBk', d).onclick = async () => { const r = await window.api.call('backup:pick'); if (r.ok && r.data) { await sv(); d.remove(); openSettings(); } };
+  $('#sClose', d).onclick = () => d.remove();
+  $('#sSave', d).onclick = async () => { await sv(); d.remove(); status('Οι ρυθμίσεις αποθηκεύτηκαν.'); };
+  $('#sTest', d).onclick = async () => {
+    await sv();
+    try { const r = await call('gemini:test', { apiKey: $('#sKey', d).value }, 'Δοκιμή…'); $('#sRes', d).textContent = '✅ Λειτουργεί (' + r + ')'; }
+    catch (e) { $('#sRes', d).textContent = '❌ ' + e.message; }
+  };
+  $('#sStyle', d).onclick = async () => {
+    await sv();
+    const sample = $('#sSample', d).value.trim();
+    if (sample.length < 80) { $('#sRes', d).textContent = 'Βάλε μεγαλύτερο δείγμα (τουλάχιστον 2-3 προτάσεις).'; return; }
+    try { await call('styleCard', { sample, level: $('#sLevel', d).value }, 'Μαθαίνω το ύφος σου…'); settings = (await window.api.call('settings:get')).data; d.remove(); openSettings(); }
+    catch (e) { $('#sRes', d).textContent = '❌ ' + e.message; }
+  };
+}
+$('#btnSettings').onclick = () => openSettings();
+const HELP = [
+  'Γράψε το θέμα και ό,τι σου είπε ο εκπαιδευτής. Διάλεξε λογότυπο σχολής μία φορά· θα το θυμάται. Το «⚡ Αυτόματα» κάνει όλα τα στάδια και σε φέρνει στο κείμενο για διάβασμα. Το «Βήμα-βήμα» σε αφήνει να εγκρίνεις κάθε στάδιο.',
+  'Εδώ βλέπεις τις πηγές που βρέθηκαν. 🎓 = επιστημονικό άρθρο, 🏛 = επίσημος φορέας, ⚠ = χαμηλή αξιοπιστία. Βγάλε το τικ από όσες δεν θέλεις. Μπορείς να προσθέσεις δικές σου πηγές.',
+  'Το περίγραμμα είναι η δομή της εργασίας. Άλλαξε τίτλους, σημεία και σειρά, ζήτησε προτάσεις ή πρόσθεσε δική σου ενότητα. Ο «Τρόπος γραφής» αλλάζει το ύφος της κάθε ενότητας.',
+  'Διάβασε το κείμενο. Κάτω από κάθε παράγραφο μπορείς να την ξαναγράψεις πιο απλά, σύντομα, με παράδειγμα ή επίσημα. Ο αυτόματος έλεγχος τρέχει μόνος· οι «ΕΛΕΓΧΟΣ» θέλουν δική σου επαλήθευση.',
+  'Έχω διαλέξει φωτογραφίες από ελεύθερες πηγές. Πάτα σε μια εικόνα για να την αλλάξεις ή να την αφαιρέσεις. Το «✨ Σχεδιάγραμμα» φτιάχνει διάγραμμα από το κείμενο.',
+  'Πάτα «Φτιάξε τα αρχεία». Θα βρεις Word, PowerPoint, σημειώσεις παρουσίασης και φάκελο βιβλιογραφίας στον φάκελο της εργασίας. Μετά ακολούθησε τη λίστα «Τι μένει να κάνεις».'
+];
+$('#btnHelp').onclick = () => {
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9';
+  d.innerHTML = `<div class="card" style="width:560px;margin:0"><h1>Βήμα ${S.step + 1}: ${STEPS[S.step]}</h1><p>${esc(HELP[S.step] || '')}</p><p class="hint">Αν κάτι δεν δουλεύει, στο μήνυμα σφάλματος υπάρχει κουμπί «Αντιγραφή αναφοράς προβλήματος».</p><div class="bar"><span></span><button id="hc">Κατάλαβα</button></div></div>`;
+  document.body.appendChild(d); d.querySelector('#hc').onclick = () => d.remove();
+};
+
+/* ---------- Εκκίνηση ---------- */
+(async () => {
+  settings = (await window.api.call('settings:get')).data || settings;
+  document.body.style.zoom = settings.bigFont ? '1.2' : '1';
+  const draft = (await window.api.call('draft:load')).data;
+  if (draft && draft.topic) {
+    view.innerHTML = `<h1>Καλώς ήρθες πάλι</h1><div class="card"><p>Έχεις μια εργασία που δεν τελείωσε:<br><b>${esc(draft.title || draft.topic)}</b></p>
+      <button id="resume">Συνέχεια</button> <button class="sec" id="fresh">Νέα εργασία</button></div>`;
+    renderNav();
+    $('#resume').onclick = () => { S = { ...S, ...draft }; render(); };
+    $('#fresh').onclick = async () => { await window.api.call('draft:clear'); startScreen(); };
+  } else { startScreen(); }
+})();
+async function startScreen() {
+  const list = (await window.api.call('projects:list')).data || [];
+  if (list.length) {
+    view.innerHTML = `<h1>Καλώς ήρθες</h1><button id="newP">+ Νέα εργασία</button><h2>Προηγούμενες εργασίες (για αλλαγές)</h2>
+      ${list.map((p, i) => `<div class="card"><b>${esc(p.name)}</b><br><small>${esc(p.course)} · τελευταία αλλαγή ${new Date(p.mtime).toLocaleDateString('el-GR')}</small><br><button class="sec small" data-o="${i}" style="margin-top:6px">Συνέχεια / επεξεργασία</button> <button class="sec small" data-f="${i}">Φάκελος</button></div>`).join('')}`;
+    renderNav();
+    $('#newP').onclick = () => { render(); };
+    view.querySelectorAll('[data-o]').forEach((b) => b.onclick = async () => { try { const st = (await window.api.call('projects:load', list[+b.dataset.o])); if (!st.ok) throw new Error(st.error); S = { ...S, ...st.data, step: 3 }; render(); } catch (e) { showErr(e); } });
+    view.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => window.api.call('open:folder', { folder: list[+b.dataset.f].folder }));
+  } else render();
+  if (!settings.hasKey) openSettings('Για να ξεκινήσεις, βάλε το κλειδί Gemini.');
+}

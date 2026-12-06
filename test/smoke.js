@@ -1,0 +1,29 @@
+const fs = require('fs'), path = require('path');
+const { buildDocx } = require('../lib/docxBuilder');
+const { buildPptx } = require('../lib/pptxBuilder');
+const { searchImages, download } = require('../lib/images');
+const { collectChecks } = require('../lib/common');
+(async () => {
+  const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
+  let images = [null, null, null];
+  try {
+    const r = []; images[1] = { id:1, title:'fake', thumb:'', w:1000, h:700, mime:'image/jpeg', author:'Δοκιμή Δημιουργός', license:'CC BY-SA 4.0', buffer: fs.readFileSync(path.join(__dirname,'fake.jpg')), caption:'Δοκιμαστική' };
+    console.log('images found:', r.length, r[0] && r[0].license);
+    if (r[0]) { const buffer = await download(r[0].thumb); images[1] = { ...r[0], buffer, caption: 'Δοκιμή' }; }
+  } catch (e) { console.log('image search skipped:', e.message); }
+  const sections = [
+    { heading: 'Εισαγωγή', text: 'Η ασφάλεια στην εργασία είναι βασική [1]. Το ποσοστό ατυχημάτων ήταν 12% [[ΕΛΕΓΧΟΣ: επαλήθευση ποσοστού]] σύμφωνα με μελέτη.\n\nΔεύτερη παράγραφος με ελληνικά τονούμενα κείμενα: ύψος, ευθύνη, προστασία.' },
+    { heading: 'Μέτρα προστασίας', text: '- Χρήση κράνους\n- Χρήση ζώνης\n- Έλεγχος εξοπλισμού\n\nΤα μέτρα εφαρμόζονται πριν από κάθε εργασία.' },
+    { heading: 'Συμπεράσματα', text: 'Συνοψίζοντας, η πρόληψη μειώνει τα ατυχήματα.' }
+  ];
+  const logo = { buffer: fs.readFileSync(path.join(__dirname,'fake.jpg')), w: 400, h: 200, mime: 'image/jpeg', type: 'jpg' };
+  const data = { glossary: [{ term: 'TENS', def: 'Ηλεκτρική διέγερση νεύρων για μείωση του πόνου.' }], logo, title: 'Ασφάλεια στην εργασία', profile: { school: 'ΣΑΕΚ Ρεθύμνου', specialty: 'Τεχνικός', course: 'Υγιεινή και Ασφάλεια', name: '', instructor: 'Κος Παπαδόπουλος' },
+    sections, sources: [{ kind: 'scholar', title: 'TENS for pain: a review', authors: ['Smith J.', 'Papas N.'], year: 2019, journal: 'Physical Therapy', doi: '10.1/abc', uri: 'https://doi.org/10.1/abc', abstract: 'Pain is common.', citation: 'Smith J., Papas N. (2019). TENS for pain: a review. Physical Therapy. https://doi.org/10.1/abc', use: true }, { kind: 'web', title: 'osha.europa.eu', uri: 'https://osha.europa.eu/el', use: true }], images, date: '05/12/2026',
+    slides: [], };
+  data.sections[1].text += '\n\n| Τρόπος | Συχνότητα | Παλμός |\n| Συμβατικός | 50-100 Hz | 50-100 μs |\n| Βελονισμού | 1-4 Hz | 150-250 μs |';
+  data.slides = [{ title: 'Εισαγωγή', bullets: ['Η ασφάλεια είναι βασική', 'Στόχος: μηδέν ατυχήματα'], takeaway: 'Καμία εργασία δεν αξίζει έναν τραυματισμό.', notes: 'Σημειώσεις', sectionIndex: 0, showImage: false },
+    { title: 'Μέτρα', bullets: ['Κράνος σε κάθε εργασία σε ύψος', 'Ζώνη με σωστή ασφάλιση πριν την ανάβαση', 'Έλεγχος εξοπλισμού από τον υπεύθυνο'], takeaway: 'Η πρόληψη ξεκινά πριν από την εργασία.', notes: '', sectionIndex: 1, showImage: !!images[1] }];
+  console.log('docx', await buildDocx(data, path.join(out, 't.docx')));
+  console.log('pptx', await buildPptx(data, path.join(out, 't.pptx')));
+  console.log('checks', collectChecks(sections));
+})().catch((e) => { console.error('FAIL', e); process.exit(1); });
