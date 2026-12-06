@@ -34,6 +34,7 @@ $('#aToggle').onclick = () => { feedOpen = !feedOpen; renderFeed(); };
 
 async function call(name, payload, msg) {
   const t0 = Date.now();
+  window.api.call('awake', true);
   if (!busy && (!feed.length || Date.now() - lastEv > 60000)) feedStart(); busy = true; $('#spinner').classList.remove('hidden'); if (msg) log(msg);
   document.querySelectorAll('button').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
   try {
@@ -41,7 +42,7 @@ async function call(name, payload, msg) {
     if (!r.ok) throw new Error(r.error);
     return r.data;
   } finally {
-    S.workMs = (S.workMs || 0) + (Date.now() - t0); busy = false; $('#spinner').classList.add('hidden'); renderFeed();
+    window.api.call('awake', false); S.workMs = (S.workMs || 0) + (Date.now() - t0); busy = false; $('#spinner').classList.add('hidden'); renderFeed();
     document.querySelectorAll('button').forEach((b) => { b.disabled = b.dataset.was === '1'; });
   }
 }
@@ -139,6 +140,7 @@ function stepTopic() {
   const validate = async () => {
     if (!(await window.api.call('logo:get')).data) { showErr(new Error('Διάλεξε πρώτα το λογότυπο της σχολής.')); return false; }
     if (!S.topic.trim()) { showErr(new Error('Γράψε πρώτα το θέμα.')); return false; }
+    if (!$('#pSchool').value.trim()) { showErr(new Error('Γράψε το όνομα της ΣΑΕΚ στα στοιχεία σου, για να μπει στο εξώφυλλο και στην παρουσίαση.')); return false; }
     if (!settings.hasKey) { openSettings('Πρώτα βάλε το κλειδί Gemini.'); return false; }
     if (!S.wantWord && !S.wantPpt) { showErr(new Error('Διάλεξε Word ή PowerPoint.')); return false; }
     await saveProfile();
@@ -280,13 +282,16 @@ async function writeAll() {
 // Αυτόματος έλεγχος και διόρθωση σε όλο το κείμενο, σε κύκλους, μέχρι να μην μείνουν παρατηρήσεις (ή να μην βελτιώνεται άλλο)
 let inAuto = false;
 async function polish() {
-  const MAX = 4; let prev = Infinity, stall = 0, rounds = 0;
+  const MAX = 5; let prev = Infinity, stall = 0, rounds = 0;
   for (let round = 0; round <= MAX; round++) {
     try {
       const r = await call('review', jobBase(), `Αυτόματος έλεγχος όλου του κειμένου (κύκλος ${round + 1})…`);
       S.review = r.map((x) => ({ ...x, on: x.category !== 'ΕΛΕΓΧΟΣ' })); persist();
     } catch (e) { if (round === 0) showErr(e); break; }
-    const todo = S.review.filter((x) => x.on);
+    const MK = /\[\[ΕΛΕΓΧΟΣ:\s*([^\]]*)\]\]/g;
+    const markerItems = [];
+    S.sections.forEach((s, si) => { let m; MK.lastIndex = 0; while ((m = MK.exec(s.text || ''))) markerItems.push({ sectionIndex: si, category: 'ΕΛΕΓΧΟΣ', quote: (s.text.slice(Math.max(0, m.index - 140), m.index).split(/(?<=[.!;])\s/).pop() || '').trim() || m[0], problem: m[1].trim(), fix: 'Επιβεβαίωσε από τις σημειώσεις ή ξαναγράψε γενικότερα, χωρίς το συγκεκριμένο στοιχείο.', source: 'marker', on: true }); });
+    const todo = [...S.review.filter((x) => x.on && !(x.category === 'ΕΛΕΓΧΟΣ' && !x.quote)), ...markerItems];
     if (!todo.length || round === MAX) break;
     stall = todo.length >= prev ? stall + 1 : 0; prev = todo.length;
     if (stall >= 2) break;

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, safeStorage, dialog, nativeImage, Notification } = require('electron');
+const { powerSaveBlocker, app, BrowserWindow, ipcMain, shell, safeStorage, dialog, nativeImage, Notification } = require('electron');
 const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -35,6 +35,14 @@ function saveSettings(s) {
 }
 
 const progress = (msg) => win && win.webContents.send('progress', msg);
+// Όσο τρέχει εργασία, ο υπολογιστής δεν μπαίνει σε αδράνεια (κλείσιμο καπακιού ή σβήσιμο τον σταματά)
+let psb = null, psbCount = 0;
+function keepAwake(on) {
+  psbCount = Math.max(0, psbCount + (on ? 1 : -1));
+  if (psbCount > 0 && psb === null) psb = powerSaveBlocker.start('prevent-app-suspension');
+  if (psbCount === 0 && psb !== null) { powerSaveBlocker.stop(psb); psb = null; }
+}
+ipcMain.handle('awake', (e, on) => { keepAwake(!!on); return { ok: true, data: true }; });
 const wrap = (fn) => async (_e, payload) => {
   try { return { ok: true, data: await fn(payload || {}) }; }
   catch (err) {
