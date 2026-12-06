@@ -623,3 +623,31 @@ async function startScreen() {
   } else render();
   if (!settings.hasKey) openSettings('Για να ξεκινήσεις, βάλε το κλειδί Gemini.');
 }
+
+// Κουμπί ενημέρωσης
+$('#btnUpdate').onclick = async () => {
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9';
+  d.innerHTML = '<div class="card" style="width:520px;margin:0"><h1>Ενημέρωση εφαρμογής</h1><p id="uMsg">Ψάχνω για νέα έκδοση…</p><div class="bar"><span></span><button id="uGo" class="hidden">Ενημέρωσε τώρα</button><button id="uClose" class="sec">Κλείσιμο</button></div></div>';
+  document.body.appendChild(d);
+  const msg = d.querySelector('#uMsg'), go = d.querySelector('#uGo');
+  d.querySelector('#uClose').onclick = () => d.remove();
+  window.api.onUpdate((u) => {
+    if (u.type === 'progress') msg.textContent = 'Κατεβαίνει η νέα έκδοση… ' + u.percent + '%';
+    if (u.type === 'ready') { msg.textContent = 'Η νέα έκδοση κατέβηκε. Η εφαρμογή θα κλείσει και θα ανοίξει ξανά ενημερωμένη (αν έχεις μισή εργασία, αποθηκεύεται αυτόματα ως πρόχειρο).'; go.textContent = 'Επανεκκίνηση τώρα'; go.classList.remove('hidden'); go.onclick = () => window.api.call('update:install'); }
+    if (u.type === 'error') { msg.textContent = 'Δεν ολοκληρώθηκε η ενημέρωση: ' + u.message + ' Μπορείς να κατεβάσεις τον εγκαταστάτη από το GitHub (Releases).'; go.classList.add('hidden'); }
+  });
+  const r = await window.api.call('update:check');
+  if (!r.ok) { msg.textContent = 'Δεν μπόρεσα να ελέγξω (έλεγξε το ίντερνετ). ' + r.error; return; }
+  const x = r.data;
+  if (x.dev) { msg.textContent = 'Η ενημέρωση δουλεύει μόνο στην εγκατεστημένη εφαρμογή.'; return; }
+  if (!x.available) { msg.textContent = 'Έχεις ήδη την τελευταία έκδοση (' + x.current + ').'; return; }
+  msg.textContent = 'Υπάρχει νέα έκδοση ' + x.latest + ' (εσύ έχεις την ' + x.current + ').';
+  go.classList.remove('hidden');
+  go.onclick = async () => { go.classList.add('hidden'); msg.textContent = 'Κατεβαίνει… 0%'; const dl = await window.api.call('update:download'); if (!dl.ok) msg.textContent = 'Σφάλμα: ' + dl.error; };
+};
+
+// Αθόρυβος έλεγχος κατά την εκκίνηση: αν υπάρχει νέα έκδοση, το κουμπί το δείχνει
+setTimeout(async () => {
+  try { const r = await window.api.call('update:check'); if (r.ok && r.data && r.data.available) { const b = $('#btnUpdate'); b.textContent = '🔄 Νέα έκδοση ' + r.data.latest + ' — πάτα εδώ'; b.style.background = '#f5b301'; b.style.color = '#1f3a5f'; } } catch {}
+}, 4000);

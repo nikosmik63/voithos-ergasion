@@ -1,7 +1,7 @@
 {
   "name": "ergasies-saek",
   "productName": "Βοηθός Εργασιών",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Έρευνα, σύνταξη και δημιουργία εργασιών Word και PowerPoint",
   "main": "main.js",
   "author": "Νίκος Μικεδάκης",
@@ -38,10 +38,18 @@
       "shortcutName": "Βοηθός Εργασιών",
       "language": "1032",
       "artifactName": "Voithos-Ergasion-Setup.exe"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "nikosmik63",
+        "repo": "voithos-ergasion"
+      }
+    ]
   },
   "dependencies": {
     "docx": "^9.5.0",
+    "electron-updater": "^6.8.11",
     "mammoth": "^1.13.1",
     "pdf-parse": "^1.1.1",
     "pptxgenjs": "^4.0.1"

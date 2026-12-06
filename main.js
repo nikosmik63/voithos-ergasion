@@ -51,6 +51,28 @@ const wrap = (fn) => async (_e, payload) => {
   }
 };
 
+
+// Αυτόματη ενημέρωση από τα GitHub Releases
+let updater = null;
+function getUpdater() {
+  if (updater) return updater;
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('download-progress', (p) => win && win.webContents.send('update', { type: 'progress', percent: Math.round(p.percent || 0) }));
+  autoUpdater.on('update-downloaded', () => win && win.webContents.send('update', { type: 'ready' }));
+  autoUpdater.on('error', (e) => win && win.webContents.send('update', { type: 'error', message: String(e && e.message || e).slice(0, 300) }));
+  updater = autoUpdater; return updater;
+}
+ipcMain.handle('update:check', wrap(async () => {
+  if (!app.isPackaged) return { dev: true, current: app.getVersion() };
+  const r = await getUpdater().checkForUpdates();
+  const latest = r && r.updateInfo && r.updateInfo.version;
+  return { current: app.getVersion(), latest, available: !!(r && r.isUpdateAvailable) };
+}));
+ipcMain.handle('update:download', wrap(async () => { await getUpdater().downloadUpdate(); return true; }));
+ipcMain.handle('update:install', wrap(async () => { setImmediate(() => getUpdater().quitAndInstall(false, true)); return true; }));
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1180, height: 820, minWidth: 900, minHeight: 640, title: 'Βοηθός Εργασιών',
