@@ -73,6 +73,32 @@ ipcMain.handle('update:check', wrap(async () => {
 ipcMain.handle('update:download', wrap(async () => { await getUpdater().downloadUpdate(); return true; }));
 ipcMain.handle('update:install', wrap(async () => { setImmediate(() => getUpdater().quitAndInstall(false, true)); return true; }));
 
+// Δείγμα αποτελεσμάτων για βελτιώσεις: ένα αρχείο κειμένου, χωρίς κλειδί API, όνομα ή σχολή
+ipcMain.handle('feedback:make', wrap((p) => {
+  const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+  const dir = path.join(app.getPath('desktop'), 'Δείγμα για βελτιώσεις');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `Δείγμα ${stamp}.txt`);
+  const j = p.job || {};
+  const L = [];
+  L.push(`ΔΕΙΓΜΑ ΓΙΑ ΒΕΛΤΙΩΣΕΙΣ — Βοηθός Εργασιών ${app.getVersion()} (${process.platform} ${process.arch})`, `Ημερομηνία: ${d.toLocaleString('el-GR')}`, '');
+  L.push(`Βαθμολογία χρήστη: ${p.rating ? p.rating + '/5' : '(δεν δόθηκε)'}`, `Σχόλιο: ${p.comment || '(κανένα)'}`, '');
+  L.push('--- ΣΤΟΙΧΕΙΑ ΕΡΓΑΣΙΑΣ ---', `Θέμα: ${j.topic || ''}`, `Τίτλος: ${j.title || ''}`, `Μάθημα: ${j.course || ''} | Ειδικότητα: ${j.specialty || ''}`,
+    `Σελίδες: ${j.pages || ''} | Διαφάνειες: ${j.slideCount || ''} | Λεπτά παρουσίασης: ${j.minutes || ''}`, `Χρόνος εργασίας (λεπτά): ${j.workMin || ''} | Κύκλοι διόρθωσης: ${j.rounds || 0}`, `Οδηγίες εκπαιδευτή: ${j.instructions || ''}`, '');
+  L.push('--- ΠΗΓΕΣ ---');
+  (j.sources || []).forEach((s, i) => L.push(`[${i + 1}] (${s.kind}${s.use ? '' : ', δεν χρησιμοποιήθηκε'}) ${s.title || ''} — ${s.uri || ''}`));
+  L.push('', '--- ΣΗΜΕΙΑ ΠΡΟΣ ΕΠΑΛΗΘΕΥΣΗ ---');
+  (j.checks || []).forEach((c) => L.push(`- ${c.section}: ${c.note}`));
+  L.push('', '--- ΠΕΡΙΓΡΑΜΜΑ ---');
+  (j.sections || []).forEach((s, i) => L.push(`${i + 1}. ${s.heading}`));
+  L.push('', '--- ΙΣΤΟΡΙΚΟ ΕΝΕΡΓΕΙΩΝ ---', ...(p.log || []));
+  if (p.includeText) { L.push('', '--- ΚΕΙΜΕΝΟ ΕΡΓΑΣΙΑΣ ---'); (j.sections || []).forEach((s, i) => L.push('', `## ${i + 1}. ${s.heading}`, s.text || '')); }
+  fs.writeFileSync(file, L.join('\n'), 'utf8');
+  shell.showItemInFolder(file);
+  return { file, dir };
+}));
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1180, height: 820, minWidth: 900, minHeight: 640, title: 'Βοηθός Εργασιών',

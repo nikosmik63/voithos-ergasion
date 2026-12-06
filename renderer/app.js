@@ -526,12 +526,26 @@ async function buildFiles() {
       <button id="openF" style="margin-top:6px">Άνοιγμα φακέλου</button></div>
       <div class="card"><b>📊 Τι έγινε</b><p>Διασταυρώθηκαν ${S.sources.length} πηγές (${S.sources.filter((s) => s.kind === 'scholar').length} επιστημονικά άρθρα)· ${S.rounds || 0} κύκλοι αυτόματων διορθώσεων· συνολικός χρόνος εργασίας περίπου ${mins} ${mins === 1 ? 'λεπτό' : 'λεπτά'}.</p></div>
       <div class="card"><b>🛡 Πόσο αξιόπιστη είναι</b><p>Στη βιβλιογραφία: <b>${r.kinds ? r.kinds.scholar : 0}</b> επιστημονικά άρθρα και <b>${r.kinds ? r.kinds.web : 0}</b> ιστοσελίδες (από ${nTot}). Σημεία που θέλουν δική σου επαλήθευση: <b>${r.checks.length}</b>. ${r.cite && r.cite.removedInvalid ? `Αφαιρέθηκαν ${r.cite.removedInvalid} άκυρες παραπομπές. ` : ''}${r.kinds && r.kinds.scholar === 0 ? '<b>⚠ Δεν υπάρχουν επιστημονικές πηγές· στήριξε τα βασικά σημεία σε βιβλίο ή άρθρο του μαθήματος.</b>' : ''}</p></div>
+      <div class="card"><b>📨 Βοήθησέ με να βελτιώσω την εφαρμογή</b><p class="hint">Φτιάχνει ένα αρχείο με το αποτέλεσμα και τι έγινε (χωρίς κλειδί, όνομα ή σχολή) και το δείχνει στον φάκελο. Στείλ’ το στον Νίκο.</p>
+        <div id="stars" style="font-size:26px;cursor:pointer">${[1, 2, 3, 4, 5].map((n) => `<span data-st="${n}">☆</span>`).join('')}</div>
+        <textarea id="fbText" rows="2" placeholder="Τι δούλεψε καλά; Τι σε δυσκόλεψε ή τι έλειπε;" style="width:100%;margin-top:6px"></textarea>
+        <label class="chk"><input type="checkbox" id="fbInc" checked> Να περιλαμβάνεται το κείμενο της εργασίας (βοηθά πολύ στη βελτίωση)</label>
+        <button id="fbGo" class="sec" style="margin-top:6px">📨 Φτιάξε δείγμα</button><p class="hint" id="fbMsg"></p></div>
       <h2>Τι μένει να κάνεις</h2>
       <div class="card" id="todo">${todo.map(([k, t]) => `<label class="chk"><input type="checkbox" data-td="${k}" ${S.todo[k] ? 'checked' : ''}> ${esc(t)}</label>`).join('')}<p class="hint" id="tdMsg"></p></div>
       <button class="sec" id="newJob">Νέα εργασία</button>`;
     out.querySelectorAll('[data-of]').forEach((b) => b.onclick = () => window.api.call('open:file', { file: b.dataset.of }));
     const upd = () => { const n = todo.filter(([k]) => S.todo[k]).length; $('#tdMsg').textContent = n === todo.length ? '🎉 Όλα έτοιμα για κατάθεση!' : `${n} από ${todo.length} ολοκληρώθηκαν`; };
     out.querySelectorAll('[data-td]').forEach((c) => c.onchange = () => { S.todo[c.dataset.td] = c.checked; persist(); upd(); });
+    let fbRate = 0;
+    out.querySelectorAll('[data-st]').forEach((s) => s.onclick = () => { fbRate = +s.dataset.st; out.querySelectorAll('[data-st]').forEach((x) => x.textContent = +x.dataset.st <= fbRate ? '★' : '☆'); });
+    $('#fbGo').onclick = async () => {
+      const job = { topic: S.topic, title: S.title, course: (settings.profile || {}).course, specialty: (settings.profile || {}).specialty, pages: S.pages, slideCount: S.slideCount, minutes: S.minutes,
+        workMin: Math.round((S.workMs || 0) / 60000), rounds: S.rounds, instructions: S.instructions, sources: S.sources.map((s) => ({ kind: s.kind, title: s.title, uri: s.uri, use: s.use })),
+        checks: r.checks || [], sections: S.sections.map((s) => ({ heading: s.heading, text: s.text })) };
+      const res = await window.api.call('feedback:make', { job, rating: fbRate, comment: $('#fbText').value, includeText: $('#fbInc').checked, log: feed.map((f) => `${f.t} ${f.m}`) });
+      $('#fbMsg').textContent = res.ok ? '✅ Το αρχείο δημιουργήθηκε στην Επιφάνεια εργασίας, στον φάκελο «Δείγμα για βελτιώσεις». Στείλ’ το στον Νίκο (email, Viber ή WhatsApp).' : 'Σφάλμα: ' + res.error;
+    };
     upd();
     window.api.call('notify', { title: 'Βοηθός Εργασιών', body: 'Τα αρχεία της εργασίας είναι έτοιμα.' });
     $('#openF').onclick = () => window.api.call('open:folder', { folder: r.folder });
