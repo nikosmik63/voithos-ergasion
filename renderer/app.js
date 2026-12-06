@@ -32,20 +32,38 @@ window.api.onProgress(log);
 document.addEventListener('DOMContentLoaded', () => {});
 $('#aToggle').onclick = () => { feedOpen = !feedOpen; renderFeed(); };
 
+let depth = 0, tOuter = 0;
 async function call(name, payload, msg) {
-  const t0 = Date.now();
   window.api.call('awake', true);
-  if (!busy && (!feed.length || Date.now() - lastEv > 60000)) feedStart(); busy = true; $('#spinner').classList.remove('hidden'); if (msg) log(msg);
-  document.querySelectorAll('button').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
+  if (depth === 0) {
+    tOuter = Date.now();
+    if (!busy && (!feed.length || Date.now() - lastEv > 60000)) feedStart();
+    busy = true; $('#spinner').classList.remove('hidden');
+    document.querySelectorAll('button').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
+  }
+  depth++;
+  if (msg) log(msg);
   try {
     const r = await window.api.call(name, payload);
     if (!r.ok) throw new Error(r.error);
     return r.data;
   } finally {
-    window.api.call('awake', false); S.workMs = (S.workMs || 0) + (Date.now() - t0); busy = false; $('#spinner').classList.add('hidden'); renderFeed();
-    document.querySelectorAll('button').forEach((b) => { b.disabled = b.dataset.was === '1'; });
+    window.api.call('awake', false); depth--;
+    if (depth === 0) {
+      S.workMs = (S.workMs || 0) + (Date.now() - tOuter); busy = false; $('#spinner').classList.add('hidden');
+      document.querySelectorAll('button').forEach((b) => { b.disabled = b.dataset.was === '1'; });
+    }
+    renderFeed();
   }
 }
+// Τρέχει εργασίες παράλληλα (έως n μαζί). Σταματά στο πρώτο σφάλμα.
+async function parallel(items, n, fn) {
+  let k = 0, failed = null;
+  const worker = async () => { while (k < items.length && !failed) { const it = items[k++]; try { await fn(it); } catch (e) { failed = failed || e; } } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  if (failed) throw failed;
+}
+const PAR = 3;
 function friendly(msg) {
   const m = String(msg || '');
   if (/fetch failed|ENOTFOUND|ECONNRESET|ETIMEDOUT|network|ERR_INTERNET/i.test(m)) return 'Δεν υπάρχει σύνδεση με το ίντερνετ ή διακόπηκε. Έλεγξε το δίκτυο και πάτα «Δοκίμασε ξανά».';
@@ -272,10 +290,9 @@ async function writeSection(i) {
 }
 async function writeAll() {
   stepText();
-  for (let i = 0; i < S.sections.length; i++) {
-    if (S.sections[i].text) continue;
-    try { await writeSection(i); stepText(true); } catch (e) { showErr(e); return; }
-  }
+  try {
+    await parallel(S.sections.map((_, i) => i).filter((i) => !S.sections[i].text), PAR, async (i) => { await writeSection(i); stepText(true); });
+  } catch (e) { showErr(e); return; }
   status('Το κείμενο είναι έτοιμο. Ξεκινά ο αυτόματος έλεγχος…'); stepText(true);
   await polish();
 }
@@ -296,9 +313,9 @@ async function polish() {
     stall = todo.length >= prev ? stall + 1 : 0; prev = todo.length;
     if (stall >= 2) break;
     const by = {}; todo.forEach((x) => (by[x.sectionIndex] = by[x.sectionIndex] || []).push(x));
-    for (const idx of Object.keys(by)) {
+    await parallel(Object.keys(by), PAR, async (idx) => {
       try { S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Διορθώνω την ενότητα ${+idx + 1} (κύκλος ${round + 1})…`); } catch {}
-    }
+    });
     S.slides = []; S.speech = null; rounds++; persist(); if (S.step === 3 && !inAuto) stepText(true);
   }
   S.rounds = (S.rounds || 0) + rounds;
@@ -462,7 +479,7 @@ async function autoRun() {
     autoView(0); await researchCore(); persist();
     stage = 1; autoView(1); await outlineCore();
     stage = 2; stageT0 = 0; autoView(2);
-    for (let i = 0; i < S.sections.length; i++) { await writeSection(i); autoView(2); }
+    await parallel(S.sections.map((_, i) => i), PAR, async (i) => { await writeSection(i); autoView(2); });
     stage = 3; autoView(3); S.step = 3; S.maxStep = 3;
     await polish();
     stage = 4; autoView(4); try { await autoImages(); } catch {}
