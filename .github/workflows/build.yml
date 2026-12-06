@@ -26,7 +26,9 @@ jobs:
       - name: Read version
         id: ver
         shell: bash
-        run: echo "v=$(node -p \"require('./package.json').version\")" >> "$GITHUB_OUTPUT"
+        run: |
+          VER=$(node -e 'console.log(require("./package.json").version)')
+          echo "v=$VER" >> "$GITHUB_OUTPUT"
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
