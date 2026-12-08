@@ -201,6 +201,14 @@ ipcMain.handle('notes:pick', wrap(async () => {
   }
   return out;
 }));
+ipcMain.handle('doc:open', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Άνοιξε έτοιμο έγγραφο', properties: ['openFile'], filters: [{ name: 'Έγγραφα', extensions: ['docx', 'pdf', 'txt', 'md', 'pptx'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const f = r.filePaths[0];
+  const text = (await extractText(f)).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  if (text.length < 30) throw new Error('Δεν βρέθηκε κείμενο στο αρχείο (ίσως είναι σκαναρισμένο PDF).');
+  return { name: path.basename(f), text };
+}));
 ipcMain.handle('logo:pick', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Διάλεξε το λογότυπο της σχολής', properties: ['openFile'],
     filters: [{ name: 'Εικόνες', extensions: ['png', 'jpg', 'jpeg'] }] });

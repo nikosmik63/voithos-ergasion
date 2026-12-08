@@ -112,6 +112,7 @@ const bind = (id, key, num) => { const el = $('#' + id); el.oninput = () => { S[
 function stepTopic() {
   const p = settings.profile || {};
   view.innerHTML = `
+  <div class="card"><b>📂 Έχεις ήδη έτοιμο έγγραφο;</b> <span class="hint">Άνοιξέ το (docx, pdf, txt) για να το επεξεργαστείς, να αλλάξεις τη μορφοποίησή του ή να το διαφοροποιήσεις, χωρίς να γραφτεί εργασία από την αρχή.</span><br><button class="sec" id="openDoc" style="margin-top:8px">Άνοιγμα έτοιμου εγγράφου…</button></div>
   <h1>Τι εργασία έχεις να κάνεις;</h1>
   <p class="hint">Γράψε το θέμα και ό,τι σου είπε ο εκπαιδευτής. Όσο πιο αναλυτικά, τόσο καλύτερο το αποτέλεσμα.</p>
   <label>Θέμα εργασίας</label><input type="text" id="topic" value="${esc(S.topic)}" placeholder="π.χ. Ασφάλεια και υγιεινή στον χώρο εργασίας">
@@ -151,6 +152,19 @@ function stepTopic() {
     $('#cn').querySelectorAll('[data-x]').forEach((b) => b.onclick = () => { S.courseNotes.splice(+b.dataset.x, 1); persist(); drawCN(); });
   };
   drawCN();
+  $('#openDoc').onclick = async () => {
+    try {
+      const r = await window.api.call('doc:open'); if (!r.ok) throw new Error(r.error); if (!r.data) return;
+      const secs = splitDoc(r.data.text); let docTitle = '';
+      if (secs.length > 1 && secs[0].heading === 'Κείμενο' && secs[0].text.length < 120) docTitle = secs.shift().text.split('\n')[0].trim();
+      if (S.sections && S.sections.some((s) => s.text) && !confirm('Θα αντικατασταθεί το κείμενο που υπάρχει τώρα στην εφαρμογή. Να συνεχίσω;')) return;
+      const nm = r.data.name.replace(/\.[^.]+$/, '');
+      S.sections = secs; S.title = S.title || docTitle || S.topic || nm; S.topic = S.topic || docTitle || nm;
+      S.review = null; S.coverage = null; S.slides = []; S.speech = null; S.imported = nm; undoStack.length = 0;
+      S.maxStep = Math.max(S.maxStep || 0, 3); persist(); go(3);
+      status('Άνοιξε το «' + r.data.name + '» με ' + secs.length + ' ενότητες. Μπορείς να το επεξεργαστείς, να ρυθμίσεις τη μορφοποίηση ή να πατήσεις «Διαφοροποίησε όλο το κείμενο».');
+    } catch (e) { showErr(e); }
+  };
   $('#cnAdd').onclick = async () => { const r = await window.api.call('notes:pick'); if (r.ok && r.data.length) { S.courseNotes.push(...r.data); persist(); drawCN(); } };
   const showLogo = async () => { const d = (await window.api.call('logo:get')).data; $('#logoPrev').style.display = d ? '' : 'none'; if (d) { $('#logoPrev').src = d; $('#logoTxt').textContent = ''; } };
   showLogo();
@@ -300,7 +314,7 @@ async function writeAll() {
 // Αυτόματος έλεγχος και διόρθωση σε όλο το κείμενο, σε κύκλους, μέχρι να μην μείνουν παρατηρήσεις (ή να μην βελτιώνεται άλλο)
 let inAuto = false;
 async function polish() {
-  const MAX = 5; let prev = Infinity, stall = 0, rounds = 0;
+  const MAX = 8; let prev = Infinity, stall = 0, rounds = 0;
   for (let round = 0; round <= MAX; round++) {
     try {
       const r = await call('review', jobBase(), `Αυτόματος έλεγχος όλου του κειμένου (κύκλος ${round + 1})…`);
@@ -342,7 +356,7 @@ async function fixSelected() {
       S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Διορθώνω την ενότητα ${+idx + 1}…`);
     }
     S.slides = []; S.speech = null; persist();
-    await runReview();
+    await polish();
   } catch (e) { showErr(e); }
 }
 function coveragePanel() {
@@ -364,10 +378,35 @@ function reviewPanel() {
   if (!r.length) return '<div class="card"><b>✅ Έλεγχος ποιότητας:</b> δεν βρέθηκαν σημαντικά προβλήματα. Διάβασε πάντως το κείμενο.<br><button class="sec small" id="reRev" style="margin-top:8px">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2" style="margin-top:8px">🔎 Δεύτερη γνώμη</button></div>';
   return `<div class="card"><b>🔍 Έλεγχος ποιότητας: ${r.length} παρατηρήσεις</b><p class="hint">Τσέκαρε όσες θες να διορθωθούν αυτόματα. Οι «ΕΛΕΓΧΟΣ» τις επαληθεύεις εσύ.</p>
     ${r.map((x, i) => `<label class="chk" style="align-items:flex-start"><input type="checkbox" data-r="${i}" ${x.on ? 'checked' : ''}><span><b>${esc(x.category)}</b> · ενότητα ${x.sectionIndex + 1}${x.quote ? ` · «${esc(x.quote)}»` : ''}<br><small>${esc(x.problem)} <i>→ ${esc(x.fix)}</i></small></span></label>`).join('')}
-    <button id="fixSel" class="ok small" style="margin-top:8px">Διόρθωσε τα επιλεγμένα</button> <button class="sec small" id="reRev">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2">🔎 Δεύτερη γνώμη</button></div>`;
+    <button id="fixSel" class="ok small" style="margin-top:8px">Διόρθωσε αυτόματα όλα (μέχρι να μην βρίσκονται νέα)</button> <button class="sec small" id="reRev">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2">🔎 Δεύτερη γνώμη</button></div>`;
 }
 const paras = (t) => String(t || '').split(/\n\s*\n/).filter((x) => x.trim());
-const MODES = [['simple', 'Πιο απλά'], ['short', 'Πιο σύντομα'], ['example', 'Με παράδειγμα'], ['formal', 'Πιο επίσημα']];
+const MODES = [['differ', 'Διαφοροποίησε'], ['simple', 'Πιο απλά'], ['short', 'Πιο σύντομα'], ['example', 'Με παράδειγμα'], ['formal', 'Πιο επίσημα']];
+// Χωρίζει έτοιμο κείμενο σε ενότητες από τις γραμμές που μοιάζουν με τίτλους
+function splitDoc(text) {
+  const lines = String(text).split('\n'); const secs = []; let cur = null; let buf = [];
+  const isHead = (l, i) => { const t = l.trim(); if (!t || t.length > 90 || /[.;,:]$/.test(t) || /^[-•*|]/.test(t) || /^\d+[.)]\s+\S.*\.$/.test(t)) return false;
+    if (/^#{1,3}\s+\S/.test(t) || /^(\d{1,2}(\.\d{1,2})*[.)]?|[IVX]+[.)])\s+\S/.test(t)) return true;
+    const prevBlank = i === 0 || !lines[i - 1].trim(); const nextLong = (lines[i + 1] || '').trim() === '' && (lines[i + 2] || '').trim().length > 60;
+    return prevBlank && nextLong && t.split(/\s+/).length <= 10; };
+  const flush = () => { if (cur) { cur.text = buf.join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (cur.text || secs.length === 0) secs.push(cur); } };
+  lines.forEach((l, i) => { if (isHead(l, i)) { flush(); cur = { heading: l.trim().replace(/^#+\s*/, '').replace(/^(\d{1,2}(\.\d{1,2})*[.)]?|[IVX]+[.)])\s+/, ''), text: '' }; buf = []; } else { if (!cur) { cur = { heading: 'Κείμενο', text: '' }; buf = []; } buf.push(l); } });
+  flush();
+  return (secs.filter((s) => s.text).length ? secs.filter((s) => s.text) : [{ heading: 'Κείμενο', text: String(text).trim() }]).map((s) => ({ ...s, angle: 'auto' }));
+}
+async function differAll() {
+  if (!confirm('Θα ξαναγραφεί με διαφορετική διατύπωση όλο το κείμενο (το νόημα μένει ίδιο). Μπορείς να το αναιρέσεις με «Αναίρεση». Να συνεχίσω;')) return;
+  try {
+    pushUndo(); const jobs = [];
+    S.sections.forEach((s, i) => paras(s.text).forEach((pt, k) => { if (!pt.trim().startsWith('|') && !/^#{2,4}\s/.test(pt)) jobs.push([i, k]); }));
+    const store = S.sections.map((s) => paras(s.text)); let done = 0;
+    await parallel(jobs, PAR, async ([i, k]) => {
+      try { store[i][k] = await call('rewrite', { job: jobBase(), idx: i, text: store[i][k], mode: 'differ' }, `Διαφοροποιώ το κείμενο (${++done}/${jobs.length})…`); } catch { done++; }
+    });
+    S.sections.forEach((s, i) => { s.text = store[i].join('\n\n'); });
+    S.slides = []; S.speech = null; persist(); stepText(true); status('Το κείμενο διαφοροποιήθηκε. Διάβασέ το και πάτα «Αναίρεση» αν κάτι δεν σου αρέσει.');
+  } catch (e) { showErr(e); }
+}
 /* ---------- Μορφοποίηση και επεξεργασία κειμένου ---------- */
 // Οι προεπιλογές και οι γραμματοσειρές έρχονται από το lib/format.js (main) κατά την εκκίνηση
 let FMT_DEF = { font: 'Arial', size: 12, lineSpacing: 1.5, align: 'justify', marginTop: 2.5, marginBottom: 2.5, marginLeft: 3, marginRight: 2.5, spaceAfter: 8, indent: 0, blackHeadings: false, pageNumbers: true, headerTitle: true };
@@ -501,7 +540,7 @@ function stepText(keepScroll) {
   const marks = S.sections.reduce((n, s) => n + ((s.text || '').match(/\[\[ΕΛΕΓΧΟΣ/g) || []).length, 0);
   view.innerHTML = `<h1>Κείμενο</h1><p class="hint">Διάβασε κάθε παράγραφο και διόρθωσέ την όπως θες: γράψε μέσα της, κάνε λέξεις <b>έντονες</b> ή <i>πλάγιες</i>, μετακίνησέ τη, ή ζήτα να ξαναγραφτεί πιο απλά, πιο σύντομα, με παράδειγμα ή πιο επίσημα. Τα σημεία <b>[[ΕΛΕΓΧΟΣ: …]]</b> θέλουν δική σου επαλήθευση· στο Word βγαίνουν κίτρινα.</p>
    ${formatPanel()}
-   <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
+   <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div><button class="sec small" id="differBtn" style="flex:0 0 auto">🔀 Διαφοροποίησε όλο το κείμενο</button><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
    ${marks ? `<div class="warn">⚠ ${marks} σημεία περιμένουν έλεγχο.</div>` : ''}
    ${S.review ? reviewPanel() : ''}
    ${coveragePanel()}
@@ -513,6 +552,7 @@ function stepText(keepScroll) {
   const grow = (el) => { el.style.height = 'auto'; el.style.height = Math.max(60, el.scrollHeight + 4) + 'px'; };
   bindFormat();
   $('#undoBtn').onclick = undo;
+  $('#differBtn').onclick = differAll;
   view.querySelectorAll('[data-t]').forEach((el) => { grow(el); el.oninput = () => {
     grow(el); const i = +el.dataset.t; const ps = paras(S.sections[i].text); ps[+el.dataset.k] = el.value; S.sections[i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); updateCounter(); }; });
   view.querySelectorAll('[data-tool]').forEach((b) => b.onclick = () => {
