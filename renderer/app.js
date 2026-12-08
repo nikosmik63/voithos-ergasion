@@ -5,7 +5,7 @@ const STEPS = ['Θέμα', 'Έρευνα', 'Περίγραμμα', 'Κείμεν
 
 const freshState = () => ({
   step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null, format: null, formatFor: '', formatFound: [], limits: {},
-  notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null, workId: '', course: '', basedOn: '', simAck: '', briefTopics: [], briefSummary: [], chat: []
+  notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null, workId: '', course: '', basedOn: '', simAck: '', briefTopics: [], briefSummary: [], chat: [], grade: null, gradeHist: [], history: []
 });
 let S = freshState();
 let settings = { profile: {} };
@@ -515,6 +515,36 @@ async function fixCoverage() {
     await recheckInstructions();
   } catch (e) { showErr(e); }
 }
+// Εκτίμηση βαθμού (ιδέα: Grade Preview του Grammarly)
+function gradePanel() {
+  const g = S.grade, ready = S.sections.length && S.sections.every((x) => x.text);
+  const col = (v) => (v >= 8 ? '#4a7c59' : v >= 6 ? '#d9a400' : '#c0392b');
+  const fixable = g ? g.improvements.filter((x) => x.section !== null) : [];
+  return `<div class="card" id="gradeCard"><b>🎓 Εκτίμηση βαθμού</b> ${info('Το πρόγραμμα διαβάζει την εργασία όπως θα τη διάβαζε ένας αυστηρός αλλά δίκαιος εκπαιδευτής, με βάση τις οδηγίες που έδωσε ο καθηγητής σου, και δίνει μια ΕΚΤΙΜΗΣΗ βαθμού από 1 έως 10 με τους λόγους. Δεν είναι ο πραγματικός βαθμός. Από κάτω βλέπεις τι θα ανέβαζε τον βαθμό και μπορείς να το διορθώσεις με ένα πάτημα.')}
+    <div class="row" style="gap:8px;margin-top:6px;align-items:center"><button class="ok small" id="gradeRun" style="flex:0 0 auto" ${ready ? '' : 'disabled'}>${g ? '🔄 Ξαναϋπολόγισε' : '🎓 Εκτίμησε τον βαθμό'}</button>${g && g.stale ? '<small style="color:#a15c00">Το κείμενο άλλαξε· ξαναϋπολόγισε για νέο βαθμό.</small>' : ''}</div>
+    ${g ? `<div style="display:flex;gap:14px;align-items:center;margin:10px 0"><div style="font-size:34px;font-weight:700;color:${col(g.score)}">${String(g.score).replace('.', ',')}<small style="font-size:16px;color:var(--mute)">/10</small></div><div style="flex:1">${esc(g.summary)}${(S.gradeHist || []).length > 1 ? `<br><small class="hint">Πορεία: ${S.gradeHist.map((h) => String(h.score).replace('.', ',')).join(' → ')}</small>` : ''}</div></div>
+      ${g.criteria.map((c) => `<div style="margin:5px 0"><div style="display:flex;justify-content:space-between;font-size:13.5px"><span>${esc(c.name)}</span><b style="color:${col(c.score)}">${String(c.score).replace('.', ',')}</b></div><div style="height:7px;background:var(--soft);border-radius:4px"><div style="height:7px;width:${c.score * 10}%;background:${col(c.score)};border-radius:4px"></div></div><small class="hint">${esc(c.comment)}</small></div>`).join('')}
+      ${g.improvements.length ? `<div style="margin-top:10px"><b>Τι θα ανέβαζε τον βαθμό</b> ${fixable.length > 1 ? `<button class="sec small" id="gradeFixAll" style="margin-left:8px">🛠 Διόρθωσέ τα όλα (${fixable.length})</button>` : ''}${g.improvements.map((x, k) => `<div style="margin:6px 0">${k + 1}. ${esc(x.action)}${x.section !== null ? ` <small>(ενότητα ${x.section + 1})</small> <button class="sec small" data-gfix="${k}" style="margin-left:6px">Διόρθωσε</button>` : ' <small>(αφορά όλη την εργασία)</small>'}</div>`).join('')}</div>` : ''}
+      <p class="hint" style="margin-top:8px">Είναι εκτίμηση από το πρόγραμμα, όχι ο πραγματικός βαθμός.</p>` : ''}</div>`;
+}
+async function gradeRun() {
+  try {
+    const r = await call('grade:estimate', jobBase(), 'Εκτιμώ τον βαθμό με βάση τα κριτήρια του εκπαιδευτή…');
+    S.grade = r; S.gradeHist = [...(S.gradeHist || []), { at: Date.now(), score: r.score }].slice(-8); persist(); stepText(true);
+  } catch (e) { showErr(e); }
+}
+async function gradeFix(list) {
+  if (!list.length) return;
+  try {
+    pushUndo(); const by = {};
+    list.forEach((x) => { (by[x.section] = by[x.section] || []).push({ sectionIndex: x.section, category: 'ΒΑΘΜΟΣ', quote: '', problem: x.action, fix: x.fix }); });
+    histSrc = 'εκτίμηση βαθμού';
+    await parallel(Object.keys(by), PAR, async (idx) => { S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Βελτιώνω την ενότητα ${+idx + 1}…`); });
+    S.slides = []; S.speech = null; if (S.grade) S.grade.stale = true; persist(); stepText(true);
+    status('Έγιναν οι διορθώσεις. Πάτα «Ξαναϋπολόγισε» για νέο βαθμό.');
+  } catch (e) { showErr(e); }
+}
+
 async function secondOpinion() {
   try {
     const r = await call('review', { ...jobBase(), alt: true }, 'Δεύτερη γνώμη από άλλο μοντέλο…');
@@ -727,9 +757,10 @@ function stepText(keepScroll) {
    ${S.review ? reviewPanel() : ''}
    ${rulesPanel()}
    ${coveragePanel()}
+   ${gradePanel()}
    ${findReplaceCard()}
    ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b> <small data-wc="${i}" style="color:#667">${fmtNum(wordCount(s.text))} λέξεις</small> ${info('Κάθε παράγραφος της ενότητας έχει δικό της πλαίσιο που μπορείς να γράψεις μέσα. Πάνω της υπάρχουν εργαλεία: <b>B</b> κάνει έντονες τις λέξεις που επέλεξες, <i>I</i> πλάγιες, «Υπότιτλος» κάνει την παράγραφο τίτλο, «Κουκκίδες» και «Αρίθμηση» φτιάχνουν λίστα, τα βέλη ↑ ↓ τη μετακινούν και το ✕ τη σβήνει. Από κάτω υπάρχουν κουμπιά που την ξαναγράφουν: «Διαφοροποίησε» με άλλα λόγια, «Πιο απλά», «Πιο σύντομα», «Με παράδειγμα», «Πιο επίσημα».')}
-     ${s.text ? paras(s.text).map((pt, k) => { const tbl = pt.trim().startsWith('|'); return `${toolbar(i, k, tbl)}<textarea class="para" data-t="${i}" data-k="${k}" style="margin-top:4px;min-height:60px">${esc(pt)}</textarea>${tbl ? '' : `<div class="row" style="gap:6px;margin-top:2px">${MODES.map(([m, l]) => `<button class="sec small" data-rw="${i}:${k}:${m}" style="flex:0 0 auto">${l}</button>`).join('')}</div>`}`; }).join('')
+     ${s.text ? paras(s.text).map((pt, k) => { const tbl = pt.trim().startsWith('|'); return `${toolbar(i, k, tbl)}<textarea class="para" data-t="${i}" data-k="${k}" style="margin-top:4px;min-height:60px">${esc(pt)}</textarea>${tbl ? '' : `<div class="row" style="gap:6px;margin-top:2px">${MODES.map(([m, l]) => `<button class="sec small" data-rw="${i}:${k}:${m}" style="flex:0 0 auto">${l}</button>`).join('')}<button class="sec small" data-cont="${i}:${k}" style="flex:0 0 auto" title="Προτείνει τις επόμενες 1-2 προτάσεις· εσύ αποφασίζεις">➕ Συνέχισε</button></div><div id="cs${i}_${k}"></div>`}`; }).join('')
        + `<div class="row" style="margin-top:10px;align-items:flex-end"><div style="flex:1"><textarea class="para" id="np${i}" placeholder="Πρόσθεσε εδώ νέα παράγραφο στο τέλος της ενότητας…" style="min-height:44px"></textarea></div>${info('Γράψε εδώ ένα νέο κομμάτι κειμένου και πάτα το κουμπί: προστίθεται στο τέλος αυτής της ενότητας.')}<button class="sec small" data-np="${i}" style="flex:0 0 auto">＋ Πρόσθεσε παράγραφο</button></div>`
        + `<div class="row" style="margin-top:8px;align-items:center"><select data-ang="${i}" style="flex:0 0 auto">${ANGLES.map(([v, l]) => `<option value="${v}" ${s.angle === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="sec small" data-re="${i}" style="flex:0 0 auto">↻ Ξανάγραψε όλη την ενότητα</button>${info('Η λίστα αριστερά διαλέγει από ποια οπτική θα γραφτεί η ενότητα (π.χ. πρακτική, θεωρητική). Το κουμπί «Ξανάγραψε όλη την ενότητα» την γράφει από την αρχή· το «Αναίρεση» την επαναφέρει αν δεν σου αρέσει.')}</div>` : '<p class="hint">Γράφεται…</p>'}</div>`).join('')}`;
   const grow = (el) => { el.style.height = 'auto'; el.style.height = Math.max(60, el.scrollHeight + 4) + 'px'; };
@@ -767,6 +798,16 @@ function stepText(keepScroll) {
     const [i, k, mode] = b.dataset.rw.split(':'); const ps = paras(S.sections[+i].text);
     try { const nt = await call('rewrite', { job: jobBase(), idx: +i, text: ps[+k], mode }, 'Ξαναγράφω την παράγραφο…'); pushUndo(); ps[+k] = nt; S.sections[+i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); stepText(true); } catch (e) { showErr(e); }
   });
+  view.querySelectorAll('[data-cont]').forEach((b) => b.onclick = async () => {
+    const [i, k] = b.dataset.cont.split(':').map(Number); const box = $(`#cs${i}_${k}`); const ps = paras(S.sections[i].text);
+    try {
+      const t = await call('text:continue', { job: jobBase(), idx: i, text: ps[k] }, 'Σκέφτομαι πώς συνεχίζεται η παράγραφος…');
+      box.innerHTML = `<div class="sugg">💡 <b>Πρόταση συνέχειας:</b> <i>${esc(t)}</i><div class="row" style="gap:6px;margin-top:6px"><button class="small" data-sa="1">✓ Πρόσθεσέ το</button><button class="sec small" data-sa="0">✕ Όχι</button><button class="sec small" data-sa="2">↻ Άλλη</button></div></div>`;
+      box.querySelector('[data-sa="1"]').onclick = () => { pushUndo(); histSrc = 'πρόταση συνέχειας'; const q = paras(S.sections[i].text); q[k] = q[k].replace(/\s+$/, '') + ' ' + t; S.sections[i].text = q.join('\n\n'); S.slides = []; S.speech = null; persist(); stepText(true); };
+      box.querySelector('[data-sa="0"]').onclick = () => { box.innerHTML = ''; };
+      box.querySelector('[data-sa="2"]').onclick = () => b.click();
+    } catch (e) { showErr(e); }
+  });
   view.querySelectorAll('[data-ang]').forEach((el) => el.onchange = () => { S.sections[+el.dataset.ang].angle = el.value; persist(); });
   view.querySelectorAll('[data-r]').forEach((c) => c.onchange = () => { S.review[+c.dataset.r].on = c.checked; persist(); });
   view.querySelectorAll('[data-fl]').forEach((b) => b.onclick = () => { S.revFilter = b.dataset.fl || null; persist(); stepText(true); });
@@ -779,6 +820,9 @@ function stepText(keepScroll) {
   if ($('#fixSel')) $('#fixSel').onclick = fixSelected;
   if ($('#reRev')) $('#reRev').onclick = async () => { await polish(); };
   if ($('#op2')) $('#op2').onclick = secondOpinion;
+  if ($('#gradeRun')) $('#gradeRun').onclick = gradeRun;
+  if ($('#gradeFixAll')) $('#gradeFixAll').onclick = () => gradeFix(S.grade.improvements.filter((x) => x.section !== null));
+  view.querySelectorAll('[data-gfix]').forEach((b) => b.onclick = () => gradeFix([S.grade.improvements[+b.dataset.gfix]]));
   if ($('#covRead')) $('#covRead').onclick = recheckInstructions;
   if ($('#covFix')) $('#covFix').onclick = fixCoverage;
   if ($('#covIns')) $('#covIns').oninput = () => { S.instructions = $('#covIns').value; persist(); };
@@ -966,8 +1010,9 @@ async function buildFiles() {
 }
 
 /* ---------- Ζωντανή προεπισκόπηση + παρακολούθηση αλλαγών (όπως τα «Track Changes» του Word) ---------- */
+let rdStats = { n: 0, w: 0, long: 0 }, pvRead = false, histSrc = 'εργαλείο της εφαρμογής';
 let pvT = null, pvPrev = null, pvLogo, pvWork = '', pvLast = {}, pvTrk = {}, pvTrackOn = true, pvToastT = null;
-try { if (localStorage.getItem('pvHidden') === '1') document.body.classList.add('nosplit'); if (localStorage.getItem('pvTrackOff') === '1') pvTrackOn = false; } catch {}
+try { if (localStorage.getItem('pvHidden') === '1') document.body.classList.add('nosplit'); if (localStorage.getItem('pvTrackOff') === '1') pvTrackOn = false; if (localStorage.getItem('pvRead') === '1') pvRead = true; } catch {}
 function pvSchedule() { clearTimeout(pvT); pvT = setTimeout(pvRender, 180); }
 function pvBlocks(text) {
   const out = []; const strip = (t) => t.replace(/\*\*/g, '');
@@ -1040,10 +1085,12 @@ function pvTrack() {
     if (was === undefined) { pvLast[i] = cur; return; }
     if (cur === was) return;
     pvLast[i] = cur;
-    if (typing || !was.trim()) return; // πληκτρολόγηση ή πρώτη συγγραφή: όχι «αλλαγή»
+    if (typing) { const d = wordCount(cur) - wordCount(was); histAdd({ k: 'typed', s: i, a: Math.max(0, d), d: Math.max(0, -d) }); return; }
+    if (!was.trim()) { if (cur.trim()) histAdd({ k: 'gen', s: i, a: wordCount(cur) }); return; } // πρώτη συγγραφή: όχι «αλλαγή»
     if (!pvTrk[i]) pvTrk[i] = { orig: was };
     if (pvTrk[i].orig === cur) { delete pvTrk[i]; return; }
     const d = wordDiff(pvTrk[i].orig, cur); pvTrk[i].adds = d.adds; pvTrk[i].dels = d.dels;
+    const dd = wordDiff(was, cur); histAdd({ k: 'app', s: i, a: dd.adds, d: dd.dels, src: histSrc }); histSrc = 'εργαλείο της εφαρμογής';
     moved = { i, adds: d.adds, dels: d.dels };
   });
   Object.keys(pvLast).forEach((k) => { if (!secs[+k]) { delete pvLast[k]; delete pvTrk[k]; } });
@@ -1058,11 +1105,11 @@ function pvToast(m) {
   $('#ptUndo').onclick = () => { pvReject(m.i); t.classList.remove('on'); };
   pvToastT = setTimeout(() => t.classList.remove('on'), 9000);
 }
-function pvAccept(i) { delete pvTrk[i]; pvRender(); }
+function pvAccept(i) { histAdd({ k: 'accept', s: i }); delete pvTrk[i]; pvRender(); }
 function pvReject(i) {
   const tr = pvTrk[i]; if (!tr || !S.sections[i]) return;
   if (typeof pushUndo === 'function') pushUndo();
-  S.sections[i].text = tr.orig; pvLast[i] = tr.orig; delete pvTrk[i]; S.slides = []; S.speech = null; persist();
+  histAdd({ k: 'reject', s: i }); S.sections[i].text = tr.orig; pvLast[i] = tr.orig; delete pvTrk[i]; S.slides = []; S.speech = null; persist();
   if (S.step === 3) stepText(true); pvRender();
 }
 async function pvRender() {
@@ -1088,15 +1135,16 @@ async function pvRender() {
     <div style="margin-top:130px">${titleH}</div>
     <div style="margin-top:auto;padding-top:80px"><table style="width:100%;border-collapse:collapse">${fields.map(([a, b]) => `<tr><td style="border:none;padding:4px 0;width:32%;font-weight:700">${a}</td><td style="border:none;padding:4px 0">${esc(b || '')}</td></tr>`).join('')}</table></div></div>`;
   const prev = pvPrev; const now = {}; let words = 0, nTrk = 0;
+  let curSec = 0; rdStats = { n: 0, w: 0, long: 0 };
   const blockHtml = (b, cls, innerOverride) => {
-    const inner = innerOverride !== undefined ? innerOverride : pvInline(b.md || '');
-    if (b.t === 'sub') return `<h3 class="pvs${cls}" style="color:${hc};font-size:${f.size + 1}pt">${inner}</h3>`;
-    if (b.t === 'table') return `<table class="${cls}">${b.rows.map((r, ri) => `<tr>${r.map((c) => ri ? `<td>${pvInline(c)}</td>` : `<th style="background:#${pal.tint || 'eee'}">${pvInline(c)}</th>`).join('')}</tr>`).join('')}</table>`;
-    if (b.t === 'li' || b.t === 'nl') return `<${b.t === 'li' ? 'ul' : 'ol'} class="one"><li class="${cls}" style="text-align:left">${inner}</li></${b.t === 'li' ? 'ul' : 'ol'}>`;
-    return `<p class="${cls}" style="margin-bottom:${f.spaceAfter}pt;text-align:${f.align};${f.indent ? `text-indent:${f.indent}cm` : ''}">${inner}</p>`;
+    const inner = innerOverride !== undefined ? innerOverride : (pvRead && b.t === 'p' ? pvReadHtml(b.md || '') : pvInline(b.md || ''));
+    if (b.t === 'sub') return `<h3 data-s="${curSec}" class="pvs${cls}" style="color:${hc};font-size:${f.size + 1}pt">${inner}</h3>`;
+    if (b.t === 'table') return `<table data-s="${curSec}" class="${cls}">${b.rows.map((r, ri) => `<tr>${r.map((c) => ri ? `<td>${pvInline(c)}</td>` : `<th style="background:#${pal.tint || 'eee'}">${pvInline(c)}</th>`).join('')}</tr>`).join('')}</table>`;
+    if (b.t === 'li' || b.t === 'nl') return `<${b.t === 'li' ? 'ul' : 'ol'} class="one"><li data-s="${curSec}" class="${cls}" style="text-align:left">${inner}</li></${b.t === 'li' ? 'ul' : 'ol'}>`;
+    return `<p data-s="${curSec}" class="${cls}" style="margin-bottom:${f.spaceAfter}pt;text-align:${f.align};${f.indent ? `text-indent:${f.indent}cm` : ''}">${inner}</p>`;
   };
   const body = secs.map((s, i) => {
-    const bl = pvBlocks(s.text); words += wordCount(s.text); now[i] = bl.map((b) => b.key); now['h' + i] = s.heading;
+    curSec = i; const bl = pvBlocks(s.text); words += wordCount(s.text); now[i] = bl.map((b) => b.key); now['h' + i] = s.heading;
     const im = S.chosenImages && S.chosenImages[i], half = Math.max(0, Math.ceil(bl.length / 2) - 1);
     const fig = im ? `<figure><img src="${esc(im.dataUrl || im.thumb)}" alt=""><figcaption>${im.kind === 'diagram' ? 'Σχεδιάγραμμα του συγγραφέα' : im.kind === 'own' ? 'Φωτογραφία του συγγραφέα' : esc(im.title || '')}</figcaption></figure>` : '';
     const trk = pvTrackOn ? pvTrk[i] : null; let html, bar = '';
@@ -1127,7 +1175,8 @@ async function pvRender() {
   root.querySelectorAll('[data-pa]').forEach((b) => b.onclick = () => pvAccept(+b.dataset.pa));
   root.querySelectorAll('[data-pr]').forEach((b) => b.onclick = () => pvReject(+b.dataset.pr));
   const wpp = Math.max(150, Math.round(520 * (1.5 / f.lineSpacing) * Math.pow(12 / f.size, 2)));
-  $('#pvInfo').textContent = `${fmtNum(words)} λέξεις · ≈ ${Math.max(0, Math.ceil(words / wpp))} σελ. κειμένου`;
+  $('#pvInfo').textContent = `${fmtNum(words)} λέξεις · ≈ ${Math.max(0, Math.ceil(words / wpp))} σελ. κειμένου` + (pvRead && rdStats.n ? ` · 📖 ${readLabel()}` : '');
+  $('#pvReadTog').classList.toggle('off', !pvRead);
   const ta = $('#pvTrackAll'); if (ta) { ta.classList.toggle('hidden', !Object.keys(pvTrk).length); ta.textContent = `✓ Αποδοχή όλων (${Object.keys(pvTrk).length})`; }
   const first = root.querySelector('.tmod,.tins,.tdel,.chg');
   if (first && (moved || prev)) { const r = first.getBoundingClientRect(), sc = $('#pvScroll').getBoundingClientRect(); if (moved && (r.top < sc.top + 20 || r.bottom > sc.bottom - 20)) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); else if (!moved && !nTrk && (r.top < sc.top + 20 || r.bottom > sc.bottom - 20)) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
@@ -1139,6 +1188,106 @@ $('#pvHide').onclick = () => $('#btnPreview').click();
 $('#pvTrackAll').onclick = () => { pvTrk = {}; pvRender(); };
 $('#pvTrackTog').onclick = () => { pvTrackOn = !pvTrackOn; try { localStorage.setItem('pvTrackOff', pvTrackOn ? '0' : '1'); } catch {} $('#pvTrackTog').classList.toggle('off', !pvTrackOn); pvRender(); };
 $('#pvTrackTog').classList.toggle('off', !pvTrackOn);
+$('#pvReadTog').onclick = () => { pvRead = !pvRead; try { localStorage.setItem('pvRead', pvRead ? '1' : '0'); } catch {} pvRender(); };
+$('#pvHist').onclick = histOpen;
+
+// Αναγνωσιμότητα (ιδέα: Hemingway Editor): χρωματίζει τις μακριές προτάσεις και δίνει εκτίμηση
+function pvReadHtml(md) {
+  const parts = md.split(/(?<=[.;!?])\s+(?=[\p{Lu}«"(\d\[])/u);
+  return parts.map((t) => {
+    const n = (t.match(/[\p{L}\p{N}]+/gu) || []).length; rdStats.n++; rdStats.w += n; if (n > 25) rdStats.long++;
+    const c = n > 35 ? 'rdR' : n > 25 ? 'rdY' : '';
+    return c ? `<span class="${c}" title="${n} λέξεις· δοκίμασε να τη σπάσεις σε δύο">${pvInline(t)}</span>` : pvInline(t);
+  }).join(' ');
+}
+function readLabel() {
+  const asl = rdStats.w / Math.max(1, rdStats.n), lp = Math.round(100 * rdStats.long / Math.max(1, rdStats.n));
+  const lvl = asl <= 18 && lp < 10 ? 'Εύκολη ανάγνωση' : asl <= 24 && lp < 25 ? 'Μέτρια ανάγνωση' : 'Δύσκολη ανάγνωση';
+  return `${lvl} (μέση πρόταση ${Math.round(asl)} λέξεις, ${lp}% μακριές)`;
+}
+// Ιστορικό δουλειάς (ιδέα: Grammarly Authorship): τι έγραψες εσύ, τι έκανε η εφαρμογή
+function histAdd(e) {
+  S.history = S.history || []; const now = Date.now(), last = S.history[S.history.length - 1];
+  if (last && last.k === e.k && last.s === e.s && (e.k === 'typed') && now - last.t < 120000) { last.a += e.a || 0; last.d += e.d || 0; last.t = now; }
+  else S.history.push({ ...e, t: now });
+  while (S.history.length > 400) S.history.shift();
+}
+function histSummary() {
+  const h = S.history || []; const sum = (k, f) => h.filter((x) => x.k === k).reduce((n, x) => n + (x[f] || 0), 0);
+  const ms = S.workMs || 0, mins = Math.round(ms / 60000);
+  return { typed: sum('typed', 'a'), gen: sum('gen', 'a'), appAdd: sum('app', 'a'), appDel: sum('app', 'd'), acc: h.filter((x) => x.k === 'accept').length, rej: h.filter((x) => x.k === 'reject').length, mins, h };
+}
+function histOpen() {
+  const m = histSummary(); const secName = (i) => (S.sections[i] ? `«${S.sections[i].heading}»` : `ενότητα ${i + 1}`);
+  const line = (x) => ({ typed: `✍️ Έγραψες εσύ ${x.a} λέξεις στην ενότητα ${secName(x.s)}${x.d ? ` (και έσβησες ${x.d})` : ''}`, gen: `🤖 Η εφαρμογή έγραψε την ενότητα ${secName(x.s)} (${x.a} λέξεις)`, app: `🔧 Αλλαγή από ${esc(x.src || 'την εφαρμογή')} στην ενότητα ${secName(x.s)}: +${x.a} −${x.d} λέξεις`, accept: `✓ Αποδέχτηκες αλλαγές στην ενότητα ${secName(x.s)}`, reject: `↶ Απέρριψες αλλαγές στην ενότητα ${secName(x.s)}` })[x.k] || '';
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:40';
+  const summaryTxt = `Ιστορικό εργασίας «${S.title || S.topic}»: χρόνος δουλειάς περίπου ${m.mins} λεπτά· λέξεις που έγραψα εγώ ${m.typed}· λέξεις που έγραψε η εφαρμογή ${m.gen}· αλλαγές από εργαλεία της εφαρμογής +${m.appAdd} −${m.appDel} λέξεις· αποδεκτές αλλαγές ${m.acc}, απορριφθείσες ${m.rej}.`;
+  d.innerHTML = `<div class="card" style="width:640px;max-height:88vh;overflow:auto;margin:0"><h1>🕘 Ιστορικό της δουλειάς σου</h1>
+    <div class="row" style="flex-wrap:wrap;gap:8px"><span class="tag">⏱ ~${m.mins} λεπτά δουλειάς</span><span class="tag">✍️ ${m.typed} λέξεις δικές σου</span><span class="tag">🤖 ${m.gen} λέξεις από την εφαρμογή</span><span class="tag">🔧 +${m.appAdd} / −${m.appDel} από εργαλεία</span><span class="tag">✓ ${m.acc} αποδεκτές · ↶ ${m.rej} απορριφθείσες</span></div>
+    <p class="hint">Δείχνει πώς δούλεψες: τι έγραψες μόνος σου και τι έκανε η εφαρμογή. Είναι ιστορικό για σένα, δεν αποτελεί απόδειξη. Αν το σχολείο ή ο καθηγητής ζητά δήλωση χρήσης τεχνητής νοημοσύνης, δήλωσέ την.</p>
+    <div style="max-height:46vh;overflow:auto;border:1px solid var(--bd);border-radius:8px;padding:8px">${m.h.length ? m.h.slice().reverse().slice(0, 120).map((x) => `<div style="margin:4px 0;font-size:13.5px"><small style="color:var(--mute)">${new Date(x.t).toLocaleString('el-GR', { dateStyle: 'short', timeStyle: 'short' })}</small> ${line(x)}</div>`).join('') : '<p class="hint">Δεν έχει καταγραφεί τίποτα ακόμα. Όσο δουλεύεις, θα εμφανίζεται εδώ.</p>'}</div>
+    <div style="text-align:right;margin-top:12px"><button class="sec" id="hCopy">Αντιγραφή σύνοψης</button> <button id="hClose">Κλείσιμο</button></div></div>`;
+  document.body.appendChild(d); d.querySelector('#hClose').onclick = () => d.remove();
+  d.querySelector('#hCopy').onclick = async () => { try { await navigator.clipboard.writeText(summaryTxt); status('Η σύνοψη αντιγράφηκε.'); } catch { status('Δεν μπόρεσα να αντιγράψω.'); } };
+}
+// Εύρεση του επιλεγμένου κομματιού μέσα στο κείμενο της ενότητας (ακριβές κομμάτι ή η παράγραφος που το περιέχει)
+function locateIn(src, text) {
+  if (src.includes(text)) return { target: text, exact: true };
+  const norm = (t) => t.replace(/\*\*|\*|\[\[ΕΛΕΓΧΟΣ:[^\]]*\]\]/g, '').replace(/\s+/g, ' ').trim(), nt = norm(text);
+  const hit = String(src).split(/\n\s*\n/).find((pp) => norm(pp).includes(nt));
+  return hit ? { target: hit, exact: false } : null;
+}
+// Μπάρα επεξεργασίας πάνω στο επιλεγμένο κείμενο της προεπισκόπησης (ιδέα: «Refine» του Google Docs)
+let selCtx = null;
+function selBarBuild() {
+  if ($('#selBar')) return;
+  const d = document.createElement('div'); d.id = 'selBar'; d.className = 'hidden';
+  d.innerHTML = MODES.map(([m, l]) => `<button class="sec small" data-sm="${m}">${l}</button>`).join('') + '<button class="small" data-sm="source">🔎 Βρες πηγή</button>';
+  document.body.appendChild(d); d.onmousedown = (e) => e.preventDefault();
+  d.querySelectorAll('[data-sm]').forEach((b) => b.onclick = () => selAct(b.dataset.sm));
+}
+document.addEventListener('mouseup', (e) => setTimeout(() => {
+  selBarBuild(); const bar = $('#selBar'); if (e.target.closest && e.target.closest('#selBar')) return;
+  const sel = window.getSelection(); const node = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+  const el = node && node.closest ? node.closest('#pvPage [data-s]') : null; const text = sel ? sel.toString().replace(/\s+/g, ' ').trim() : '';
+  if (!el || sel.isCollapsed || text.length < 8 || busy || document.body.classList.contains('lib')) { bar.classList.add('hidden'); return; }
+  const r = sel.getRangeAt(0).getBoundingClientRect();
+  selCtx = { sec: +el.dataset.s, text };
+  bar.classList.remove('hidden'); const bw = bar.offsetWidth;
+  bar.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, r.left)) + 'px'; bar.style.top = (r.top > 56 ? r.top - 44 : r.bottom + 8) + 'px';
+}, 0));
+document.addEventListener('scroll', () => { const b = $('#selBar'); if (b) b.classList.add('hidden'); }, true);
+async function selAct(mode) {
+  const c = selCtx; if (!c) return; $('#selBar').classList.add('hidden');
+  const sec = S.sections[c.sec]; if (!sec) return;
+  const loc = locateIn(sec.text || '', c.text);
+  if (!loc) return status('Δεν βρήκα το σημείο στο κείμενο. Επίλεξε κείμενο μέσα σε μία παράγραφο.');
+  try {
+    if (mode === 'source') return await selFindSource(c, loc);
+    const nw = await call('rewrite', { job: jobBase(), idx: c.sec, text: loc.target, mode }, 'Ξαναγράφω το επιλεγμένο κομμάτι…');
+    pushUndo(); histSrc = 'επεξεργασία επιλεγμένου κειμένου'; sec.text = sec.text.replace(loc.target, () => nw); S.slides = []; S.speech = null; persist();
+    if (S.step === 3) stepText(true); pvRender(); window.getSelection().removeAllRanges();
+  } catch (e) { showErr(e); }
+}
+async function selFindSource(c, loc) {
+  const r = await call('source:find', { topic: S.topic || S.title, sentence: c.text }, 'Αναζητώ πηγή που στηρίζει την πρόταση…');
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:40';
+  d.innerHTML = `<div class="card" style="width:640px;max-height:88vh;overflow:auto;margin:0"><h1>🔎 Πηγή για την πρόταση</h1><p class="hint"><i>«${esc(c.text.slice(0, 220))}»</i></p><p>${esc(r.verdict || 'Δεν πήρα απάντηση.')}</p>
+    ${r.sources.length ? r.sources.map((x, k) => `<div class="card" style="margin:8px 0"><b>${esc(x.title)}</b><br><small><a href="${esc(x.uri)}" target="_blank">${esc(x.uri.slice(0, 80))}</a> · ${esc(x.relLabel || '')}</small><div style="margin-top:6px"><button class="small" data-add="${k}">Πρόσθεσε ως πηγή με παραπομπή</button></div></div>`).join('') : '<p class="hint">Δεν βρέθηκε αξιόπιστη πηγή. Δοκίμασε να γενικεύσεις ή να σβήσεις την πρόταση.</p>'}
+    <p class="hint">Διάβασε την πηγή πριν την κρατήσεις: η εφαρμογή δεν μπορεί να εγγυηθεί ότι λέει ακριβώς αυτό.</p>
+    <div style="text-align:right"><button class="sec" id="srcClose">Κλείσιμο</button></div></div>`;
+  document.body.appendChild(d); d.querySelector('#srcClose').onclick = () => d.remove();
+  d.querySelectorAll('[data-add]').forEach((b) => b.onclick = () => {
+    const src = r.sources[+b.dataset.add]; let ex = S.sources.find((x) => x.uri === src.uri && x.use);
+    if (!ex) { ex = { ...src, use: true }; S.sources.push(ex); }
+    const n = S.sources.filter((x) => x.use).indexOf(ex) + 1; const sec = S.sections[c.sec];
+    const cite = (t) => t.replace(/([.;!?·]?)(\s*)$/, (m, p, sp) => ` [${n}]${p}${sp}`);
+    pushUndo(); histSrc = 'προσθήκη πηγής'; sec.text = loc.exact ? sec.text.replace(loc.target, () => cite(loc.target)) : sec.text.replace(loc.target, () => cite(loc.target));
+    S.slides = []; S.speech = null; persist(); d.remove(); if (S.step === 3) stepText(true); pvRender(); status(`Η πηγή μπήκε στη λίστα ως [${n}] και η παραπομπή στο κείμενο.`);
+  });
+}
 
 /* ---------- Συνομιλία (φούσκα κάτω δεξιά) ---------- */
 const CHAT_NUM = { size: [8, 20], lineSpacing: [1, 3], marginTop: [0.5, 6], marginBottom: [0.5, 6], marginLeft: [0.5, 6], marginRight: [0.5, 6], indent: [0, 3] };
@@ -1240,7 +1389,7 @@ async function chatSend(text) {
   try {
     const r = await window.api.call('chat:send', { messages: m.map((x) => ({ role: x.role, text: x.text })), context: chatCtx() });
     if (!r.ok) throw new Error(r.error);
-    const ap = applyChatActions(r.data.actions || []);
+    histSrc = 'το τσατ'; const ap = applyChatActions(r.data.actions || []);
     m.push({ role: 'bot', text: r.data.reply + (ap.note ? '\n\n' + ap.note : ''), done: ap.done, canUndo: ap.done.length > 0 });
   } catch (e) {
     m.push({ role: 'bot', text: '⚠ ' + friendly(e.message || e) });
@@ -1263,7 +1412,7 @@ async function openSettings(msg) {
     <button class="sec" id="sTest">Δοκιμή κλειδιού</button> <span id="sRes"></span>
     <h2>Ύφος γραφής</h2>
     <label>Επίπεδο</label><select id="sLevel"><option>ΣΑΕΚ (απλό και πρακτικό)</option><option>Πιο επίσημο / ακαδημαϊκό</option><option>Πολύ απλό</option></select>
-    <label>Δείγμα δικού σου κειμένου (προαιρετικό, 1-2 παράγραφοι)</label><textarea id="sSample" placeholder="Επικόλλησε κείμενο που έχεις γράψει εσύ, ώστε οι εργασίες να μοιάζουν με το δικό σου ύφος">${esc(settings.styleSample || '')}</textarea>
+    <label>Δείγμα δικού σου κειμένου (προαιρετικό, 1-2 παράγραφοι)</label><div class="row" style="margin:4px 0"><button class="sec small" id="sFile" style="flex:0 0 auto">📄 Φόρτωσε παλιά εργασία μου (Word/PDF)</button><span class="hint" id="sFileInfo" style="flex:1"></span></div><textarea id="sSample" placeholder="Επικόλλησε κείμενο που έχεις γράψει εσύ, ώστε οι εργασίες να μοιάζουν με το δικό σου ύφος">${esc(settings.styleSample || '')}</textarea>
     <button class="sec" id="sStyle">Μάθε το ύφος μου</button>
     ${settings.styleCard ? `<p class="hint"><b>Ύφος που κρατάω:</b> ${esc(settings.styleCard)}</p>` : ''}
     <h2>Εμφάνιση και ασφάλεια</h2>
@@ -1272,6 +1421,14 @@ async function openSettings(msg) {
     <details><summary>Για προχωρημένους</summary><label>Μοντέλο Gemini</label><input type="text" id="sModel" value="${esc((settings.model && !/^gemini-2\.5/.test(settings.model)) ? settings.model : 'auto')}"></details>
     <div class="bar"><button class="sec" id="sClose">Κλείσιμο</button><button id="sSave" class="ok">Αποθήκευση</button></div></div>`;
   document.body.appendChild(d);
+  $('#sFile', d).onclick = async () => {
+    try {
+      const r = await call('doc:open', null, 'Διαβάζω την παλιά εργασία σου…'); if (!r) return;
+      const t = r.text.replace(/\r/g, ''); const ps = t.split(/\n\s*\n/).map((x) => x.trim()).filter((x) => x.length > 220 && !/^\d+[.)]?\s/.test(x) && !/^\|/.test(x));
+      const pick = ps.slice(Math.floor(ps.length * 0.2), Math.floor(ps.length * 0.2) + 4).join('\n\n').slice(0, 3000) || t.slice(0, 3000);
+      $('#sSample', d).value = pick; $('#sFileInfo', d).textContent = `Πήρα δείγμα από το «${r.name}». Πάτα «Μάθε το ύφος μου» για να το κρατήσει.`;
+    } catch (e) { showErr(e); }
+  };
   $('#sLevel', d).value = settings.level || 'ΣΑΕΚ (απλό και πρακτικό)';
   const sv = async () => {
     await window.api.call('settings:set', { apiKey: $('#sKey', d).value.trim(), model: $('#sModel', d).value.trim() || 'auto', level: $('#sLevel', d).value, bigFont: $('#sBig', d).checked });
