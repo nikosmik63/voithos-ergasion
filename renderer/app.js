@@ -965,9 +965,9 @@ async function buildFiles() {
   } catch (e) { showErr(e); }
 }
 
-/* ---------- Ζωντανή προεπισκόπηση ---------- */
-let pvT = null, pvPrev = null, pvLogo, pvWork = '';
-try { if (localStorage.getItem('pvHidden') === '1') document.body.classList.add('nosplit'); } catch {}
+/* ---------- Ζωντανή προεπισκόπηση + παρακολούθηση αλλαγών (όπως τα «Track Changes» του Word) ---------- */
+let pvT = null, pvPrev = null, pvLogo, pvWork = '', pvLast = {}, pvTrk = {}, pvTrackOn = true, pvToastT = null;
+try { if (localStorage.getItem('pvHidden') === '1') document.body.classList.add('nosplit'); if (localStorage.getItem('pvTrackOff') === '1') pvTrackOn = false; } catch {}
 function pvSchedule() { clearTimeout(pvT); pvT = setTimeout(pvRender, 180); }
 function pvBlocks(text) {
   const out = []; const strip = (t) => t.replace(/\*\*/g, '');
@@ -990,8 +990,86 @@ function pvBlocks(text) {
   return out;
 }
 const pvInline = (md) => esc(md).replace(/\[\[ΕΛΕΓΧΟΣ:([^\]]*)\]\]/g, '<span class="need">[ΕΛΕΓΧΟΣ:$1]</span>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:]|$)/g, '$1<i>$2</i>');
+// Διαφορά λέξεων (LCS): επιστρέφει HTML με <del> (αφαιρέθηκε) και <ins> (προστέθηκε) + μετρητές
+function wordDiff(a, b) {
+  const clean = (t) => String(t).replace(/\*\*/g, '').replace(/\[\[ΕΛΕΓΧΟΣ:/g, '[ΕΛΕΓΧΟΣ:').replace(/\]\]/g, ']');
+  const A = clean(a).split(/\s+/).filter(Boolean), B = clean(b).split(/\s+/).filter(Boolean);
+  const n = A.length, m = B.length; let adds = 0, dels = 0;
+  if (n * m > 2500000) return { html: `<del>${esc(A.join(' '))}</del> <ins>${esc(B.join(' '))}</ins>`, adds: m, dels: n };
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out.push(esc(A[i])); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) { out.push(`<del>${esc(A[i])}</del>`); i++; dels++; }
+    else { out.push(`<ins>${esc(B[j])}</ins>`); j++; adds++; }
+  }
+  while (i < n) { out.push(`<del>${esc(A[i++])}</del>`); dels++; }
+  while (j < m) { out.push(`<ins>${esc(B[j++])}</ins>`); adds++; }
+  return { html: out.join(' ').replace(/<\/del> <del>/g, ' ').replace(/<\/ins> <ins>/g, ' '), adds, dels };
+}
+// Ταίριασμα παλιών και νέων μπλοκ ενότητας: ίδια μπλοκ μένουν, τα υπόλοιπα ζευγαρώνονται κατά σειρά
+function blockDiff(oldB, newB) {
+  const n = oldB.length, m = newB.length, L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = oldB[i].key === newB[j].key ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const ops = []; let i = 0, j = 0, dg = [], ig = [];
+  const flushG = () => {
+    let a = 0;
+    while (a < dg.length || a < ig.length) {
+      const o = dg[a], nw = ig[a];
+      if (o && nw && o.t === nw.t) ops.push({ k: 'mod', o, n: nw }); else { if (o) ops.push({ k: 'del', o }); if (nw) ops.push({ k: 'ins', n: nw }); }
+      a++;
+    }
+    dg = []; ig = [];
+  };
+  while (i < n && j < m) {
+    if (oldB[i].key === newB[j].key) { flushG(); ops.push({ k: 'same', n: newB[j] }); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) dg.push(oldB[i++]); else ig.push(newB[j++]);
+  }
+  while (i < n) dg.push(oldB[i++]); while (j < m) ig.push(newB[j++]);
+  flushG(); return ops;
+}
+// Παρακολούθηση: τι άλλαξε από πρόγραμμα (όχι πληκτρολόγηση) από την τελευταία αποδοχή
+function pvTrack() {
+  const secs = S.sections || [];
+  if (pvWork !== S.workId) { pvWork = S.workId; pvLast = {}; pvTrk = {}; pvPrev = null; secs.forEach((x, i) => { pvLast[i] = x.text || ''; }); return null; }
+  const ae = document.activeElement, typing = !!(ae && ae.matches && ae.matches('textarea[data-t]'));
+  let moved = null;
+  secs.forEach((x, i) => {
+    const cur = x.text || '', was = pvLast[i];
+    if (was === undefined) { pvLast[i] = cur; return; }
+    if (cur === was) return;
+    pvLast[i] = cur;
+    if (typing || !was.trim()) return; // πληκτρολόγηση ή πρώτη συγγραφή: όχι «αλλαγή»
+    if (!pvTrk[i]) pvTrk[i] = { orig: was };
+    if (pvTrk[i].orig === cur) { delete pvTrk[i]; return; }
+    const d = wordDiff(pvTrk[i].orig, cur); pvTrk[i].adds = d.adds; pvTrk[i].dels = d.dels;
+    moved = { i, adds: d.adds, dels: d.dels };
+  });
+  Object.keys(pvLast).forEach((k) => { if (!secs[+k]) { delete pvLast[k]; delete pvTrk[k]; } });
+  return moved;
+}
+function pvToast(m) {
+  let t = $('#pvToast'); if (!t) { t = document.createElement('div'); t.id = 'pvToast'; document.body.appendChild(t); }
+  const s = S.sections[m.i]; clearTimeout(pvToastT);
+  t.innerHTML = `✏️ <b>Άλλαξε η ενότητα ${m.i + 1}</b> «${esc((s.heading || '').slice(0, 40))}»<br><small>+${m.adds} λέξεις · −${m.dels} λέξεις</small><div><button class="small chatx" id="ptShow">Δες την αλλαγή</button> <button class="sec small chatx" id="ptUndo">Αναίρεση</button></div>`;
+  t.classList.add('on');
+  $('#ptShow').onclick = () => { document.body.classList.remove('nosplit'); try { localStorage.setItem('pvHidden', '0'); } catch {} t.classList.remove('on'); pvRender(); };
+  $('#ptUndo').onclick = () => { pvReject(m.i); t.classList.remove('on'); };
+  pvToastT = setTimeout(() => t.classList.remove('on'), 9000);
+}
+function pvAccept(i) { delete pvTrk[i]; pvRender(); }
+function pvReject(i) {
+  const tr = pvTrk[i]; if (!tr || !S.sections[i]) return;
+  if (typeof pushUndo === 'function') pushUndo();
+  S.sections[i].text = tr.orig; pvLast[i] = tr.orig; delete pvTrk[i]; S.slides = []; S.speech = null; persist();
+  if (S.step === 3) stepText(true); pvRender();
+}
 async function pvRender() {
-  const root = $('#pvPage'); if (!root || document.body.classList.contains('lib') || document.body.classList.contains('nosplit') || !$('#preview').offsetParent) return;
+  const root = $('#pvPage'); if (!root || document.body.classList.contains('lib')) return;
+  const moved = pvTrack();
+  const visible = !document.body.classList.contains('nosplit') && $('#preview').offsetParent;
+  if (!visible) { if (moved) pvToast(moved); return; }
   if (pvLogo === undefined) { try { pvLogo = (await window.api.call('logo:get')).data || null; } catch { pvLogo = null; } }
   const f = getFmt(), pal = FMT_PAL[f.palette] || FMT_PAL.navy || { accent: '1F3A5F' }, acc = '#' + pal.accent, hc = f.blackHeadings ? '#000' : acc;
   const p = settings.profile || {}, secs = S.sections || [];
@@ -1009,41 +1087,58 @@ async function pvRender() {
     <div style="text-align:${al}">${p.specialty ? 'Ειδικότητα: ' + esc(p.specialty) : ''}</div>
     <div style="margin-top:130px">${titleH}</div>
     <div style="margin-top:auto;padding-top:80px"><table style="width:100%;border-collapse:collapse">${fields.map(([a, b]) => `<tr><td style="border:none;padding:4px 0;width:32%;font-weight:700">${a}</td><td style="border:none;padding:4px 0">${esc(b || '')}</td></tr>`).join('')}</table></div></div>`;
-  const prev = pvWork === S.workId ? pvPrev : null; const now = {}; let words = 0;
+  const prev = pvPrev; const now = {}; let words = 0, nTrk = 0;
+  const blockHtml = (b, cls, innerOverride) => {
+    const inner = innerOverride !== undefined ? innerOverride : pvInline(b.md || '');
+    if (b.t === 'sub') return `<h3 class="pvs${cls}" style="color:${hc};font-size:${f.size + 1}pt">${inner}</h3>`;
+    if (b.t === 'table') return `<table class="${cls}">${b.rows.map((r, ri) => `<tr>${r.map((c) => ri ? `<td>${pvInline(c)}</td>` : `<th style="background:#${pal.tint || 'eee'}">${pvInline(c)}</th>`).join('')}</tr>`).join('')}</table>`;
+    if (b.t === 'li' || b.t === 'nl') return `<${b.t === 'li' ? 'ul' : 'ol'} class="one"><li class="${cls}" style="text-align:left">${inner}</li></${b.t === 'li' ? 'ul' : 'ol'}>`;
+    return `<p class="${cls}" style="margin-bottom:${f.spaceAfter}pt;text-align:${f.align};${f.indent ? `text-indent:${f.indent}cm` : ''}">${inner}</p>`;
+  };
   const body = secs.map((s, i) => {
-    const bl = pvBlocks(s.text); words += wordCount(s.text); const old = prev && prev[i] ? new Set(prev[i]) : null; now[i] = bl.map((b) => b.key);
-    const half = Math.max(0, Math.ceil(bl.length / 2) - 1); const im = S.chosenImages && S.chosenImages[i];
-    const hSame = prev && prev['h' + i] === s.heading; now['h' + i] = s.heading;
-    let n = 0, list = null;
-    const html = bl.map((b, k) => {
-      const chg = old && !old.has(b.key) ? ' chg' : '';
-      let h = '';
-      if (b.t === 'li' || b.t === 'nl') { const tag = b.t === 'li' ? 'ul' : 'ol'; if (!list || list !== tag) { if (list) h += `</${list}>`; h += `<${tag}>`; list = tag; } h += `<li class="${chg}" style="text-align:left">${pvInline(b.md)}</li>`; }
-      else {
-        if (list) { h += `</${list}>`; list = null; }
-        if (b.t === 'sub') h += `<h3 class="pvs${chg}" style="color:${hc};font-size:${f.size + 1}pt">${pvInline(b.md)}</h3>`;
-        else if (b.t === 'table') h += `<table class="${chg}">${b.rows.map((r, ri) => `<tr>${r.map((c) => ri ? `<td>${pvInline(c)}</td>` : `<th style="background:#${pal.tint || 'eee'}">${pvInline(c)}</th>`).join('')}</tr>`).join('')}</table>`;
-        else h += `<p class="${chg}" style="margin-bottom:${f.spaceAfter}pt;text-align:${f.align};${f.indent ? `text-indent:${f.indent}cm` : ''}">${pvInline(b.md)}</p>`;
-      }
-      if (im && k === half) { if (list) { h += `</${list}>`; list = null; } n++; h += `<figure><img src="${esc(im.dataUrl || im.thumb)}" alt=""><figcaption>${im.kind === 'diagram' ? 'Σχεδιάγραμμα του συγγραφέα' : im.kind === 'own' ? 'Φωτογραφία του συγγραφέα' : esc(im.title || '')}</figcaption></figure>`; }
-      return h;
-    }).join('') + (list ? `</${list}>` : '');
-    return `<h1 class="pvh${prev && !hSame ? ' chg' : ''}" style="color:${hc};font-size:${f.size + 4}pt;border-bottom:1px solid ${hc}">${i + 1}. ${esc(s.heading)}</h1>${html || '<p class="pvempty">(η ενότητα δεν έχει γραφτεί ακόμα)</p>'}<div style="height:14pt"></div>`;
+    const bl = pvBlocks(s.text); words += wordCount(s.text); now[i] = bl.map((b) => b.key); now['h' + i] = s.heading;
+    const im = S.chosenImages && S.chosenImages[i], half = Math.max(0, Math.ceil(bl.length / 2) - 1);
+    const fig = im ? `<figure><img src="${esc(im.dataUrl || im.thumb)}" alt=""><figcaption>${im.kind === 'diagram' ? 'Σχεδιάγραμμα του συγγραφέα' : im.kind === 'own' ? 'Φωτογραφία του συγγραφέα' : esc(im.title || '')}</figcaption></figure>` : '';
+    const trk = pvTrackOn ? pvTrk[i] : null; let html, bar = '';
+    if (trk) {
+      nTrk++;
+      const ops = blockDiff(pvBlocks(trk.orig), bl);
+      html = ops.map((o) => {
+        if (o.k === 'same') return blockHtml(o.n, '');
+        if (o.k === 'ins') return blockHtml(o.n, ' tins');
+        if (o.k === 'del') return blockHtml(o.o, ' tdel');
+        if (o.n.t === 'p' || o.n.t === 'sub') { const d = wordDiff(o.o.md, o.n.md); return blockHtml(o.n, ' tmod', d.html); }
+        return blockHtml(o.n, ' tins');
+      }).join('');
+      bar = `<div class="trk"><span>✏️ Αλλαγές: <b class="ad">+${trk.adds}</b> <b class="dl">−${trk.dels}</b> λέξεις</span><span><button class="small chatx" data-pa="${i}">✓ Αποδοχή</button> <button class="sec small chatx" data-pr="${i}">↶ Απόρριψη</button></span></div>`;
+    } else {
+      const old = prev && prev[i] ? new Set(prev[i]) : null; const hSame = prev && prev['h' + i] === s.heading;
+      html = bl.map((b, k) => blockHtml(b, old && !old.has(b.key) ? ' chg' : '') + (im && k === half ? fig : '')).join('');
+      if (!bl.length && im) html = fig;
+      return `<h1 class="pvh${prev && !hSame ? ' chg' : ''}" style="color:${hc};font-size:${f.size + 4}pt;border-bottom:1px solid ${hc}">${i + 1}. ${esc(s.heading)}</h1>${html || '<p class="pvempty">(η ενότητα δεν έχει γραφτεί ακόμα)</p>'}<div style="height:14pt"></div>`;
+    }
+    return `<h1 class="pvh" style="color:${hc};font-size:${f.size + 4}pt;border-bottom:1px solid ${hc}">${i + 1}. ${esc(s.heading)}</h1>${bar}${html}${fig}<div style="height:14pt"></div>`;
   }).join('');
-  const bodySheet = secs.length ? `<div class="sheet" style="${base}${padS}min-height:1000px">${body}</div>` : `<div class="sheet" style="${base}${padS}min-height:400px"><p class="pvempty">Εδώ θα εμφανίζεται η εργασία σου καθώς γράφεται. Κάθε αλλαγή φαίνεται αμέσως, με πράσινη σήμανση.</p></div>`;
+  const bodySheet = secs.length ? `<div class="sheet" style="${base}${padS}min-height:1000px">${body}</div>` : `<div class="sheet" style="${base}${padS}min-height:400px"><p class="pvempty">Εδώ θα εμφανίζεται η εργασία σου καθώς γράφεται. Κάθε αλλαγή φαίνεται αμέσως: τα νέα με πράσινο, τα σβησμένα με κόκκινο.</p></div>`;
   const keep = $('#pvScroll').scrollTop;
   root.innerHTML = cover + bodySheet;
   const w = $('#pvScroll').clientWidth - 32, z = Math.min(1, w / 794); root.style.transform = `scale(${z})`; root.style.marginBottom = `${-(1 - z) * root.offsetHeight}px`;
   $('#pvScroll').scrollTop = keep;
+  root.querySelectorAll('[data-pa]').forEach((b) => b.onclick = () => pvAccept(+b.dataset.pa));
+  root.querySelectorAll('[data-pr]').forEach((b) => b.onclick = () => pvReject(+b.dataset.pr));
   const wpp = Math.max(150, Math.round(520 * (1.5 / f.lineSpacing) * Math.pow(12 / f.size, 2)));
-  $('#pvInfo').textContent = `${fmtNum(words)} λέξεις · ≈ ${Math.max(0, Math.ceil(words / wpp))} σελ. κειμένου · προσεγγιστική απεικόνιση`;
-  const first = root.querySelector('.chg');
-  if (first && prev) { const r = first.getBoundingClientRect(), sc = $('#pvScroll').getBoundingClientRect(); if (r.top < sc.top + 20 || r.bottom > sc.bottom - 20) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-  pvPrev = now; pvWork = S.workId;
+  $('#pvInfo').textContent = `${fmtNum(words)} λέξεις · ≈ ${Math.max(0, Math.ceil(words / wpp))} σελ. κειμένου`;
+  const ta = $('#pvTrackAll'); if (ta) { ta.classList.toggle('hidden', !Object.keys(pvTrk).length); ta.textContent = `✓ Αποδοχή όλων (${Object.keys(pvTrk).length})`; }
+  const first = root.querySelector('.tmod,.tins,.tdel,.chg');
+  if (first && (moved || prev)) { const r = first.getBoundingClientRect(), sc = $('#pvScroll').getBoundingClientRect(); if (moved && (r.top < sc.top + 20 || r.bottom > sc.bottom - 20)) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); else if (!moved && !nTrk && (r.top < sc.top + 20 || r.bottom > sc.bottom - 20)) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  pvPrev = now;
 }
 window.addEventListener('resize', pvSchedule);
 $('#btnPreview').onclick = () => { const h = document.body.classList.toggle('nosplit'); try { localStorage.setItem('pvHidden', h ? '1' : '0'); } catch {} if (!h) { pvPrev = null; pvRender(); } };
 $('#pvHide').onclick = () => $('#btnPreview').click();
+$('#pvTrackAll').onclick = () => { pvTrk = {}; pvRender(); };
+$('#pvTrackTog').onclick = () => { pvTrackOn = !pvTrackOn; try { localStorage.setItem('pvTrackOff', pvTrackOn ? '0' : '1'); } catch {} $('#pvTrackTog').classList.toggle('off', !pvTrackOn); pvRender(); };
+$('#pvTrackTog').classList.toggle('off', !pvTrackOn);
 
 /* ---------- Συνομιλία (φούσκα κάτω δεξιά) ---------- */
 const CHAT_NUM = { size: [8, 20], lineSpacing: [1, 3], marginTop: [0.5, 6], marginBottom: [0.5, 6], marginLeft: [0.5, 6], marginRight: [0.5, 6], indent: [0, 3] };

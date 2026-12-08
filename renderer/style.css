@@ -167,3 +167,18 @@ body.lib #btnPreview{display:none}
 .chg{animation:chgf 3.5s ease-out;border-left:4px solid #4a7c59;padding-left:8px;margin-left:-12px}
 @keyframes chgf{0%{background:#cfeccf}70%{background:#e4f5e4}100%{background:transparent}}
 .pvbadge{position:sticky;top:0;z-index:2;display:inline-block;background:#4a7c59;color:#fff;font-size:12px;padding:2px 10px;border-radius:10px;margin:0 0 8px}
+
+/* Παρακολούθηση αλλαγών (ιδέα από Word «Track Changes», Google Docs «Suggesting», Notion AI diff) */
+.sheet ins{background:#d5f0d5;color:#14532d;text-decoration:underline;text-decoration-color:#4a7c59}
+.sheet del{background:#fbd9d9;color:#8a1c1c;text-decoration:line-through}
+.sheet .tins{border-left:4px solid #4a7c59;background:#eef9ee;padding-left:8px;margin-left:-12px}
+.sheet .tdel{border-left:4px solid #c0392b;background:#fdecec;padding-left:8px;margin-left:-12px;text-decoration:line-through;color:#8a1c1c}
+.sheet .tmod{border-left:4px solid #d9a400;padding-left:8px;margin-left:-12px}
+.sheet ul.one,.sheet ol.one{margin-bottom:0}
+.trk{display:flex;justify-content:space-between;align-items:center;gap:8px;font-family:"Segoe UI",Arial,sans-serif;font-size:12.5px;background:#fff8dc;border:1px solid #ecd98a;border-radius:8px;padding:4px 10px;margin:-.3em 0 .8em;position:sticky;top:0;z-index:2}
+.trk .ad{color:#14532d}.trk .dl{color:#8a1c1c}
+#pvTrackTog.off{opacity:.55;text-decoration:line-through}
+#pvToast{position:fixed;left:18px;bottom:52px;width:300px;background:var(--panel);border:1px solid var(--bd);border-left:4px solid #d9a400;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:10px 14px;font-size:13.5px;z-index:35;display:none}
+#pvToast.on{display:block;animation:tin .25s ease-out}
+#pvToast div{margin-top:8px;display:flex;gap:6px}
+@keyframes tin{from{transform:translateY(12px);opacity:0}to{transform:none;opacity:1}}
