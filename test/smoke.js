@@ -7,7 +7,7 @@ const { collectChecks } = require('../lib/common');
   const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
   let images = [null, null, null];
   try {
-    const r = []; images[1] = { id:1, title:'fake', thumb:'', w:1000, h:700, mime:'image/jpeg', author:'Δοκιμή Δημιουργός', license:'CC BY-SA 4.0', buffer: fs.readFileSync(path.join(__dirname,'fake.jpg')), caption:'Δοκιμαστική' };
+    const r = []; images[1] = { id:1, kind:'own', title:'fake', thumb:'', w:1000, h:700, mime:'image/jpeg', author:'Δοκιμή Δημιουργός', license:'CC BY-SA 4.0', buffer: fs.readFileSync(path.join(__dirname,'fake.jpg')), caption:'Δοκιμαστική' };
     console.log('images found:', r.length, r[0] && r[0].license);
     if (r[0]) { const buffer = await download(r[0].thumb); images[1] = { ...r[0], buffer, caption: 'Δοκιμή' }; }
   } catch (e) { console.log('image search skipped:', e.message); }

@@ -820,23 +820,24 @@ async function autoImages() {
 }
 function stepImages() {
   const sel = Object.keys(S.chosenImages).length;
-  view.innerHTML = `<h1>Φωτογραφίες και σχεδιαγράμματα</h1><p class="hint">Διάλεξα αυτόματα ${sel ? sel + ' εικόνες' : 'εικόνες όπου βρέθηκαν'}: ελεύθερες φωτογραφίες (Wikimedia Commons, Openverse) με δημιουργό και άδεια. Έλεγξέ τες· πάτα σε μια εικόνα για να την αλλάξεις ή να την αφαιρέσεις. Το «✨ Σχεδιάγραμμα» φτιάχνει απλό διάγραμμα από το κείμενο της ενότητας (έλεγξέ το πριν το κρατήσεις).</p>
+  view.innerHTML = `<h1>Φωτογραφίες και σχεδιαγράμματα</h1><p class="hint">Διάλεξα αυτόματα ${sel ? sel + ' εικόνες' : 'εικόνες όπου βρέθηκαν'}: ελεύθερες φωτογραφίες (Wikimedia Commons, Openverse) με δημιουργό και άδεια. Έλεγξέ τες· πάτα σε μια εικόνα για να την αλλάξεις ή να την αφαιρέσεις. Το «✨ Σχεδιάγραμμα» φτιάχνει απλό διάγραμμα από το κείμενο της ενότητας (έλεγξέ το πριν το κρατήσεις). Με το «📁 Από τον υπολογιστή» βάζεις δική σου φωτογραφία σε όποια ενότητα θέλεις.</p>
   <button class="sec" id="autoImg">🔄 Αυτόματη επιλογή ξανά</button>
   ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b>
     <div id="cur${i}"></div>
-    <div class="row" style="margin-top:6px"><input type="text" data-q="${i}" value="${esc(s.imageQuery)}" placeholder="όρος αναζήτησης (αγγλικά βρίσκουν περισσότερα)"><button class="sec" data-s="${i}" style="flex:0 0 auto">Αναζήτηση</button><button class="sec" data-d="${i}" style="flex:0 0 auto">✨ Σχεδιάγραμμα</button></div>
+    <div class="row" style="margin-top:6px"><input type="text" data-q="${i}" value="${esc(s.imageQuery)}" placeholder="όρος αναζήτησης (αγγλικά βρίσκουν περισσότερα)"><button class="sec" data-s="${i}" style="flex:0 0 auto">Αναζήτηση</button><button class="sec" data-d="${i}" style="flex:0 0 auto">✨ Σχεδιάγραμμα</button><button class="sec" data-own="${i}" style="flex:0 0 auto">📁 Από τον υπολογιστή</button></div>
     <div class="grid" id="g${i}"></div></div>`).join('')}`;
   view.querySelectorAll('[data-q]').forEach((el) => el.oninput = () => { S.sections[+el.dataset.q].imageQuery = el.value; delete imgCache[+el.dataset.q]; persist(); });
   view.querySelectorAll('[data-s]').forEach((b) => b.onclick = async () => { const i = +b.dataset.s; try { const r = await searchFor(i); drawGrid(i, r); if (!r.length) status('Δεν βρέθηκαν φωτογραφίες· δοκίμασε άλλον όρο.'); } catch (e) { showErr(e); } });
   view.querySelectorAll('[data-d]').forEach((b) => b.onclick = async () => { const i = +b.dataset.d; try { await makeDiagram(i); drawCur(i); } catch (e) { showErr(e); } });
-  $('#autoImg').onclick = async () => { S.chosenImages = {}; Object.keys(imgCache).forEach((k) => delete imgCache[k]); try { await autoImages(); stepImages(); } catch (e) { showErr(e); } };
+  view.querySelectorAll('[data-own]').forEach((b) => b.onclick = async () => { const i = +b.dataset.own; try { const im = await call('image:pick', {}, 'Φορτώνω τη φωτογραφία…'); if (!im) return; S.chosenImages[i] = im; persist(); drawCur(i); if (imgCache[i]) drawGrid(i, imgCache[i]); } catch (e) { showErr(e); } });
+  $('#autoImg').onclick = async () => { S.chosenImages = Object.fromEntries(Object.entries(S.chosenImages).filter(([, c]) => c.kind === 'own')); Object.keys(imgCache).forEach((k) => delete imgCache[k]); try { await autoImages(); stepImages(); } catch (e) { showErr(e); } };
   S.sections.forEach((s, i) => { drawCur(i); if (imgCache[i]) drawGrid(i, imgCache[i]); });
   bar(true, 'Τελευταίο βήμα →', () => go(5));
   if (!S.imagesAuto) { S.imagesAuto = true; persist(); autoImages().then(() => { if (S.step === 4) stepImages(); }).catch((e) => showErr(e)); }
 }
 function drawCur(i) {
   const c = S.chosenImages[i], box = $('#cur' + i); if (!box) return;
-  box.innerHTML = c ? `<div class="row" style="align-items:center;margin-top:6px"><img src="${esc(c.dataUrl || c.thumb)}" alt="" style="max-height:110px;max-width:190px;flex:0 0 auto;border-radius:6px"><small style="flex:1">✅ ${c.kind === 'diagram' ? 'Σχεδιάγραμμα (δικό σου, φτιάχτηκε από το κείμενο)' : esc(c.title) + '<br>' + esc(c.author) + ' · ' + esc(c.license) + ' · ' + esc(c.src || '')}</small><button class="sec small" data-rm="${i}" style="flex:0 0 auto">Αφαίρεση</button></div>` : '';
+  box.innerHTML = c ? `<div class="row" style="align-items:center;margin-top:6px"><img src="${esc(c.dataUrl || c.thumb)}" alt="" style="max-height:110px;max-width:190px;flex:0 0 auto;border-radius:6px"><small style="flex:1">✅ ${c.kind === 'diagram' ? 'Σχεδιάγραμμα (δικό σου, φτιάχτηκε από το κείμενο)' : c.kind === 'own' ? '📁 Δική σου φωτογραφία: ' + esc(c.title) : esc(c.title) + '<br>' + esc(c.author) + ' · ' + esc(c.license) + ' · ' + esc(c.src || '')}</small><button class="sec small" data-rm="${i}" style="flex:0 0 auto">Αφαίρεση</button></div>` : '';
   const rm = box.querySelector('[data-rm]'); if (rm) rm.onclick = () => { delete S.chosenImages[i]; persist(); drawCur(i); if (imgCache[i]) drawGrid(i, imgCache[i]); };
 }
 function drawGrid(i, list) {

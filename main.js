@@ -235,6 +235,26 @@ ipcMain.handle('notes:pick', wrap(async () => {
   }
   return out;
 }));
+ipcMain.handle('image:pick', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Διάλεξε φωτογραφία από τον υπολογιστή', properties: ['openFile'],
+    filters: [{ name: 'Φωτογραφίες', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif', 'heic'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const f = r.filePaths[0];
+  let img = nativeImage.createFromPath(f);
+  if (img.isEmpty()) throw new Error('Δεν μπόρεσα να ανοίξω αυτή τη φωτογραφία. Δοκίμασε JPG ή PNG.');
+  let { width, height } = img.getSize();
+  const MAX = 1600;
+  if (Math.max(width, height) > MAX) {
+    const k = MAX / Math.max(width, height);
+    img = img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'best' });
+    ({ width, height } = img.getSize());
+  }
+  const isPng = path.extname(f).toLowerCase() === '.png';
+  const buf = isPng ? img.toPNG() : img.toJPEG(88);
+  const mime = isPng ? 'image/png' : 'image/jpeg';
+  return { id: 'own-' + Date.now(), kind: 'own', dataUrl: `data:${mime};base64,` + buf.toString('base64'), w: width, h: height, mime,
+    title: path.basename(f, path.extname(f)), author: 'Συγγραφέας', license: 'Δική σου φωτογραφία', src: 'Προσωπικό αρχείο' };
+}));
 ipcMain.handle('doc:open', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Άνοιξε έτοιμο έγγραφο', properties: ['openFile'], filters: [{ name: 'Έγγραφα', extensions: ['docx', 'pdf', 'txt', 'md', 'pptx'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
