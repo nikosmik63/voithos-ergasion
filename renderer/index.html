@@ -11,6 +11,7 @@
 <header>
   <div class="brand">Βοηθός Εργασιών</div>
   <nav id="steps"></nav>
+  <button id="btnPreview" class="ghost" title="Εμφάνιση / απόκρυψη προεπισκόπησης">👁 Προεπισκόπηση</button>
   <button id="btnWorks" class="ghost" title="Όλες οι εργασίες μου">📚 Οι εργασίες μου</button>
   <button id="btnUpdate" class="ghost" title="Έλεγχος για νέα έκδοση">Ενημέρωση</button>
   <button id="btnGuide" class="ghost" title="Οδηγός ξεκινήματος και κλειδί">Οδηγός</button>
@@ -18,7 +19,7 @@
   <button id="btnSettings" class="ghost">Ρυθμίσεις</button>
 </header>
 <div id="stage"><div id="stageWork"></div><div id="segs"></div><div id="stageInfo"></div></div>
-<main id="view"></main>
+<div id="split"><main id="view"></main><aside id="preview"><div class="pvhead"><b>Προεπισκόπηση εγγράφου</b><span id="pvInfo"></span><button class="ghost small chatx" id="pvHide" title="Απόκρυψη">✕</button></div><div id="pvScroll"><div id="pvPage"></div></div></aside></div>
 <div id="activity" class="hidden"><div class="ahead"><b>Τι κάνω τώρα</b><span id="aTime"></span></div><div id="aList"></div></div>
 <footer><div id="pill"><div id="spinner" class="hidden"></div><span id="status">Έτοιμο</span></div><span id="funny"></span><button class="ghost" id="aToggle">Λεπτομέρειες</button></footer>
 <script src="app.js"></script>

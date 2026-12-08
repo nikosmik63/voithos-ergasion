@@ -94,7 +94,7 @@ function showErr(e) {
 }
 
 let saveT;
-function persist() { clearTimeout(saveT); saveT = setTimeout(flush, 400); }
+function persist() { clearTimeout(saveT); saveT = setTimeout(flush, 400); if (typeof pvSchedule === 'function') pvSchedule(); }
 // Κάθε εργασία αποθηκεύεται χωριστά· σώζεται μόνο όταν έχει θέμα ή κείμενο
 async function flush() {
   clearTimeout(saveT);
@@ -135,6 +135,7 @@ function render() {
   renderNav(); view.scrollTop = 0;
   [stepTopic, stepResearch, stepOutline, stepText, stepImages, stepFiles][S.step]();
   chatRefresh();
+  pvRender();
 }
 function bar(back, nextLabel, nextFn, nextClass = '') {
   const d = document.createElement('div'); d.className = 'bar';
@@ -282,7 +283,7 @@ function stepTopic() {
     } catch (e) { showErr(e); }
   };
   $('#cnAdd').onclick = async () => { const r = await window.api.call('notes:pick'); if (r.ok && r.data.length) { S.courseNotes.push(...r.data); persist(); drawCN(); } };
-  const showLogo = async () => { const d = (await window.api.call('logo:get')).data; $('#logoPrev').style.display = d ? '' : 'none'; if (d) { $('#logoPrev').src = d; $('#logoTxt').textContent = ''; } };
+  const showLogo = async () => { pvLogo = undefined; pvSchedule(); const d = (await window.api.call('logo:get')).data; $('#logoPrev').style.display = d ? '' : 'none'; if (d) { $('#logoPrev').src = d; $('#logoTxt').textContent = ''; } };
   showLogo();
   $('#logoBtn').onclick = async () => { const r = await window.api.call('logo:pick'); if (r.ok && r.data) showLogo(); };
   const validate = async () => {
@@ -963,6 +964,86 @@ async function buildFiles() {
     $('#newJob').onclick = async () => { await flush(); newWork(); render(); };
   } catch (e) { showErr(e); }
 }
+
+/* ---------- Ζωντανή προεπισκόπηση ---------- */
+let pvT = null, pvPrev = null, pvLogo, pvWork = '';
+try { if (localStorage.getItem('pvHidden') === '1') document.body.classList.add('nosplit'); } catch {}
+function pvSchedule() { clearTimeout(pvT); pvT = setTimeout(pvRender, 180); }
+function pvBlocks(text) {
+  const out = []; const strip = (t) => t.replace(/\*\*/g, '');
+  for (const raw of String(text || '').replace(/\r/g, '').trim().split(/\n\s*\n/)) {
+    const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean); if (!lines.length) continue;
+    const rest = [];
+    const flushR = () => {
+      if (!rest.length) return; const ls = rest.splice(0);
+      if (ls.length >= 2 && ls.every((l) => l.startsWith('|'))) { const rows = ls.filter((l) => !/^\|[\s:|-]+\|?$/.test(l)).map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim())); if (rows.length >= 2) return out.push({ t: 'table', rows, key: ls.join('|') }); }
+      if (ls.every((l) => /^[-•*]\s+/.test(l))) return ls.forEach((l) => out.push({ t: 'li', md: l.replace(/^[-•*]\s+/, ''), key: l }));
+      if (ls.every((l) => /^\d{1,2}[.)]\s+/.test(l))) return ls.forEach((l) => out.push({ t: 'nl', md: l.replace(/^\d{1,2}[.)]\s+/, ''), key: l }));
+      const m = ls.join(' '); out.push({ t: 'p', md: m, key: m });
+    };
+    lines.forEach((l) => {
+      if (/^#{2,4}\s+\S/.test(l) || (/^\*\*[^*]{3,80}\*\*:?$/.test(l) && !/[.;]$/.test(l.replace(/\*\*:?$/, '')))) { flushR(); out.push({ t: 'sub', md: strip(l.replace(/^#+\s*/, '')).replace(/:$/, ''), key: l }); }
+      else if (/^#\s+\S/.test(l)) { /* αγνοείται */ } else rest.push(l);
+    });
+    flushR();
+  }
+  return out;
+}
+const pvInline = (md) => esc(md).replace(/\[\[ΕΛΕΓΧΟΣ:([^\]]*)\]\]/g, '<span class="need">[ΕΛΕΓΧΟΣ:$1]</span>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:]|$)/g, '$1<i>$2</i>');
+async function pvRender() {
+  const root = $('#pvPage'); if (!root || document.body.classList.contains('lib') || document.body.classList.contains('nosplit') || !$('#preview').offsetParent) return;
+  if (pvLogo === undefined) { try { pvLogo = (await window.api.call('logo:get')).data || null; } catch { pvLogo = null; } }
+  const f = getFmt(), pal = FMT_PAL[f.palette] || FMT_PAL.navy || { accent: '1F3A5F' }, acc = '#' + pal.accent, hc = f.blackHeadings ? '#000' : acc;
+  const p = settings.profile || {}, secs = S.sections || [];
+  const title = S.title || S.topic || 'Τίτλος εργασίας';
+  const base = `font-family:'${f.font}',serif;font-size:${f.size}pt;line-height:${f.lineSpacing};`;
+  const padS = `padding:${f.marginTop}cm ${f.marginRight}cm ${f.marginBottom}cm ${f.marginLeft}cm;`;
+  const cs = f.coverStyle, left = cs === 'modern';
+  const titleH = cs === 'band' ? `<div style="background:${acc};color:#fff;text-align:center;padding:30px 20px"><div style="font-size:${f.size * 2.1}pt;font-weight:700">${esc(title)}</div><div style="margin-top:8px;font-size:${f.size * 1.2}pt">${p.course ? 'Μάθημα: ' + esc(p.course) : ''}</div></div>`
+    : cs === 'framed' ? `<div style="border:3px solid ${acc};text-align:center;padding:30px 20px"><div style="font-size:${f.size * 2.1}pt;font-weight:700;color:${acc}">${esc(title)}</div><div style="margin-top:8px;font-size:${f.size * 1.2}pt">${p.course ? 'Μάθημα: ' + esc(p.course) : ''}</div></div>`
+    : `<div style="text-align:${left ? 'left' : 'center'};${left ? `border-left:6px solid ${acc};padding-left:14px` : `border-bottom:2px solid ${acc};padding-bottom:10px`}"><div style="font-size:${f.size * 2.1}pt;font-weight:700;color:${acc}">${esc(title)}</div></div><div style="text-align:${left ? 'left' : 'center'};margin-top:10px;font-size:${f.size * 1.2}pt">${p.course ? 'Μάθημα: ' + esc(p.course) : ''}</div>`;
+  const al = left ? 'left' : 'center';
+  const fields = [['Ονοματεπώνυμο:', p.name], ['Εκπαιδευτής:', p.instructor], ['Εξάμηνο / Τμήμα:', p.semester], ['Ημερομηνία:', new Date().toLocaleDateString('el-GR')]];
+  const cover = `<div class="sheet cover" style="${base}${padS}">${pvLogo ? `<div style="text-align:${al}"><img src="${esc(pvLogo)}" style="max-height:90px;max-width:190px"></div>` : ''}
+    <div style="text-align:${al};margin-top:30px;font-weight:700;font-size:${f.size * 1.4}pt">${esc(p.school || '[Όνομα ΣΑΕΚ]')}</div>
+    <div style="text-align:${al}">${p.specialty ? 'Ειδικότητα: ' + esc(p.specialty) : ''}</div>
+    <div style="margin-top:130px">${titleH}</div>
+    <div style="margin-top:auto;padding-top:80px"><table style="width:100%;border-collapse:collapse">${fields.map(([a, b]) => `<tr><td style="border:none;padding:4px 0;width:32%;font-weight:700">${a}</td><td style="border:none;padding:4px 0">${esc(b || '')}</td></tr>`).join('')}</table></div></div>`;
+  const prev = pvWork === S.workId ? pvPrev : null; const now = {}; let words = 0;
+  const body = secs.map((s, i) => {
+    const bl = pvBlocks(s.text); words += wordCount(s.text); const old = prev && prev[i] ? new Set(prev[i]) : null; now[i] = bl.map((b) => b.key);
+    const half = Math.max(0, Math.ceil(bl.length / 2) - 1); const im = S.chosenImages && S.chosenImages[i];
+    const hSame = prev && prev['h' + i] === s.heading; now['h' + i] = s.heading;
+    let n = 0, list = null;
+    const html = bl.map((b, k) => {
+      const chg = old && !old.has(b.key) ? ' chg' : '';
+      let h = '';
+      if (b.t === 'li' || b.t === 'nl') { const tag = b.t === 'li' ? 'ul' : 'ol'; if (!list || list !== tag) { if (list) h += `</${list}>`; h += `<${tag}>`; list = tag; } h += `<li class="${chg}" style="text-align:left">${pvInline(b.md)}</li>`; }
+      else {
+        if (list) { h += `</${list}>`; list = null; }
+        if (b.t === 'sub') h += `<h3 class="pvs${chg}" style="color:${hc};font-size:${f.size + 1}pt">${pvInline(b.md)}</h3>`;
+        else if (b.t === 'table') h += `<table class="${chg}">${b.rows.map((r, ri) => `<tr>${r.map((c) => ri ? `<td>${pvInline(c)}</td>` : `<th style="background:#${pal.tint || 'eee'}">${pvInline(c)}</th>`).join('')}</tr>`).join('')}</table>`;
+        else h += `<p class="${chg}" style="margin-bottom:${f.spaceAfter}pt;text-align:${f.align};${f.indent ? `text-indent:${f.indent}cm` : ''}">${pvInline(b.md)}</p>`;
+      }
+      if (im && k === half) { if (list) { h += `</${list}>`; list = null; } n++; h += `<figure><img src="${esc(im.dataUrl || im.thumb)}" alt=""><figcaption>${im.kind === 'diagram' ? 'Σχεδιάγραμμα του συγγραφέα' : im.kind === 'own' ? 'Φωτογραφία του συγγραφέα' : esc(im.title || '')}</figcaption></figure>`; }
+      return h;
+    }).join('') + (list ? `</${list}>` : '');
+    return `<h1 class="pvh${prev && !hSame ? ' chg' : ''}" style="color:${hc};font-size:${f.size + 4}pt;border-bottom:1px solid ${hc}">${i + 1}. ${esc(s.heading)}</h1>${html || '<p class="pvempty">(η ενότητα δεν έχει γραφτεί ακόμα)</p>'}<div style="height:14pt"></div>`;
+  }).join('');
+  const bodySheet = secs.length ? `<div class="sheet" style="${base}${padS}min-height:1000px">${body}</div>` : `<div class="sheet" style="${base}${padS}min-height:400px"><p class="pvempty">Εδώ θα εμφανίζεται η εργασία σου καθώς γράφεται. Κάθε αλλαγή φαίνεται αμέσως, με πράσινη σήμανση.</p></div>`;
+  const keep = $('#pvScroll').scrollTop;
+  root.innerHTML = cover + bodySheet;
+  const w = $('#pvScroll').clientWidth - 32, z = Math.min(1, w / 794); root.style.transform = `scale(${z})`; root.style.marginBottom = `${-(1 - z) * root.offsetHeight}px`;
+  $('#pvScroll').scrollTop = keep;
+  const wpp = Math.max(150, Math.round(520 * (1.5 / f.lineSpacing) * Math.pow(12 / f.size, 2)));
+  $('#pvInfo').textContent = `${fmtNum(words)} λέξεις · ≈ ${Math.max(0, Math.ceil(words / wpp))} σελ. κειμένου · προσεγγιστική απεικόνιση`;
+  const first = root.querySelector('.chg');
+  if (first && prev) { const r = first.getBoundingClientRect(), sc = $('#pvScroll').getBoundingClientRect(); if (r.top < sc.top + 20 || r.bottom > sc.bottom - 20) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  pvPrev = now; pvWork = S.workId;
+}
+window.addEventListener('resize', pvSchedule);
+$('#btnPreview').onclick = () => { const h = document.body.classList.toggle('nosplit'); try { localStorage.setItem('pvHidden', h ? '1' : '0'); } catch {} if (!h) { pvPrev = null; pvRender(); } };
+$('#pvHide').onclick = () => $('#btnPreview').click();
 
 /* ---------- Συνομιλία (φούσκα κάτω δεξιά) ---------- */
 const CHAT_NUM = { size: [8, 20], lineSpacing: [1, 3], marginTop: [0.5, 6], marginBottom: [0.5, 6], marginLeft: [0.5, 6], marginRight: [0.5, 6], indent: [0, 3] };
