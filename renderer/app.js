@@ -375,9 +375,40 @@ async function fixSelected() {
   } catch (e) { showErr(e); }
 }
 function coveragePanel() {
-  if (!S.coverage || !S.coverage.length) return String(S.instructions || '').trim() && S.sections.length && S.sections.every((s) => s.text) ? '<div class="card"><button class="sec small" id="reCov">📋 Έλεγχος κάλυψης των οδηγιών του εκπαιδευτή</button></div>' : '';
+  const ins = String(S.instructions || '').trim();
+  if (!ins && !(S.coverage && S.coverage.length)) return '';
   const ic = { ok: '✅', partial: '🟡', missing: '❌' };
-  return `<div class="card"><b>📋 Κάλυψη των οδηγιών του εκπαιδευτή</b> ${info('Συγκρίνει την εργασία με τις οδηγίες του εκπαιδευτή, μία προς μία. ✅ σημαίνει ότι καλύπτεται, 🟡 ότι καλύπτεται εν μέρει και ❌ ότι λείπει. Η έκταση και η μορφοποίηση ελέγχονται με πραγματικά στοιχεία.')}${S.coverage.map((c) => `<div style="margin:5px 0">${ic[c.status]} ${esc(c.req)}<br><small>${esc(c.note)}</small></div>`).join('')}<button class="sec small" id="reCov" style="margin-top:6px">↻ Έλεγχος ξανά (μετά τις αλλαγές σου)</button></div>`;
+  const cov = S.coverage || []; const bad = cov.filter((c) => c.status !== 'ok' && c.kind !== 'format' && c.fix);
+  const ready = S.sections.length && S.sections.every((s) => s.text);
+  return `<div class="card" id="covCard"><b>📋 Οδηγίες του καθηγητή και έλεγχος</b> ${info('Εδώ βλέπεις τις οδηγίες που έδωσε ο καθηγητής και μπορείς να τις διορθώσεις ή να βάλεις νέες. Το «Διάβασε ξανά και έλεγξε» τις ξαναδιαβάζει, ρυθμίζει μόνο του τη μορφοποίηση και το όριο λέξεων και ελέγχει μία μία τις απαιτήσεις πάνω στο κείμενο που έχεις τώρα. Όπου κάτι λείπει, το «Διόρθωσε ό,τι λείπει» το συμπληρώνει μόνο στην ενότητα που χρειάζεται. ✅ καλύπτεται, 🟡 εν μέρει, ❌ λείπει.')}
+    <textarea id="covIns" placeholder="Γράψε ή επικόλλησε τις οδηγίες του καθηγητή…" style="min-height:70px;margin-top:6px">${esc(S.instructions || '')}</textarea>
+    <div class="row" style="gap:8px;margin-top:8px"><button class="ok small" id="covRead" style="flex:0 0 auto" ${ins && ready ? '' : 'disabled'}>🔄 Διάβασε ξανά και έλεγξε</button>${bad.length ? `<button class="sec small" id="covFix" style="flex:0 0 auto">🛠 Διόρθωσε ό,τι λείπει (${bad.length})</button>` : ''}</div>
+    ${S.coveredAt ? `<p class="hint" style="margin:6px 0 0">Τελευταίος έλεγχος: ${esc(S.coveredAt)}</p>` : ''}
+    ${cov.map((c) => `<div style="margin:6px 0">${ic[c.status]} <b>${esc(c.req)}</b>${c.kind === 'format' ? ' <small>(μορφοποίηση)</small>' : ''}<br><small>${esc(c.note)}${c.status !== 'ok' && c.fix ? ` <i>→ ${esc(c.fix)}</i>` : ''}</small></div>`).join('')}</div>`;
+}
+// Ξαναδιαβάζει τις οδηγίες (μορφοποίηση, όρια λέξεων) και ξανατρέχει τον έλεγχο κάλυψης πάνω στο τρέχον κείμενο
+async function recheckInstructions() {
+  try {
+    const t = $('#covIns'); if (t) { S.instructions = t.value; persist(); }
+    if (!String(S.instructions || '').trim()) return status('Γράψε πρώτα τις οδηγίες του καθηγητή.');
+    await formatCore(true);
+    S.coverage = await call('coverage', jobBase(), 'Έλεγχος του κειμένου με βάση τις οδηγίες του καθηγητή…');
+    S.coveredAt = new Date().toLocaleString('el-GR', { dateStyle: 'short', timeStyle: 'short' }); persist(); stepText(true);
+    const n = S.coverage.filter((c) => c.status !== 'ok').length;
+    status(n ? `Ο έλεγχος τελείωσε: ${n} απαιτήσεις θέλουν δουλειά.` : 'Ο έλεγχος τελείωσε: καλύπτονται όλες οι οδηγίες.');
+  } catch (e) { showErr(e); }
+}
+// Συμπληρώνει μόνο ό,τι λείπει από τις οδηγίες, στις ενότητες που χρειάζεται, και ξανατρέχει τον έλεγχο
+async function fixCoverage() {
+  const bad = (S.coverage || []).filter((c) => c.status !== 'ok' && c.kind !== 'format' && c.fix);
+  if (!bad.length) return;
+  try {
+    pushUndo(); const by = {};
+    bad.forEach((c) => { const idx = c.section !== null && c.section !== undefined ? c.section : 0; (by[idx] = by[idx] || []).push({ sectionIndex: idx, category: 'ΟΔΗΓΙΕΣ', quote: '', problem: `Δεν καλύπτεται η απαίτηση: ${c.req}. ${c.note}`, fix: c.fix }); });
+    await parallel(Object.keys(by), PAR, async (idx) => { S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Συμπληρώνω ό,τι λείπει στην ενότητα ${+idx + 1}…`); });
+    S.slides = []; S.speech = null; persist();
+    await recheckInstructions();
+  } catch (e) { showErr(e); }
 }
 async function secondOpinion() {
   try {
@@ -640,6 +671,9 @@ function stepText(keepScroll) {
   if ($('#fixSel')) $('#fixSel').onclick = fixSelected;
   if ($('#reRev')) $('#reRev').onclick = async () => { await polish(); };
   if ($('#op2')) $('#op2').onclick = secondOpinion;
+  if ($('#covRead')) $('#covRead').onclick = recheckInstructions;
+  if ($('#covFix')) $('#covFix').onclick = fixCoverage;
+  if ($('#covIns')) $('#covIns').oninput = () => { S.instructions = $('#covIns').value; persist(); };
   if ($('#reCov')) $('#reCov').onclick = async () => { try { S.coverage = await call('coverage', jobBase(), 'Έλεγχος κάλυψης των οδηγιών του εκπαιδευτή…'); persist(); stepText(true); } catch (e) { showErr(e); } };
   view.querySelectorAll('[data-re]').forEach((b) => b.onclick = async () => { try { pushUndo(); await writeSection(+b.dataset.re); stepText(); } catch (e) { showErr(e); } });
   bar(true, 'Φωτογραφίες →', () => {
