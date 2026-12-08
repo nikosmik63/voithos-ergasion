@@ -12,6 +12,7 @@ const { extractText } = require('./lib/extract');
 const { buildSpeech } = require('./lib/speechBuilder');
 const { safeName, collectChecks, processCitations } = require('./lib/common');
 const { localChecks } = require('./lib/checks');
+const { DEFAULT_FORMAT, FONTS } = require('./lib/format');
 
 let win;
 const userFile = (n) => path.join(app.getPath('userData'), n);
@@ -141,6 +142,8 @@ ipcMain.handle('nextSuggestions', wrap((job) => pipeline.nextSuggestions(loadSet
 ipcMain.handle('rewrite', wrap((p) => pipeline.rewrite(loadSettings(), p.job, p.idx, p.text, p.mode, progress)));
 ipcMain.handle('speech', wrap((job) => pipeline.speech(loadSettings(), job, progress)));
 ipcMain.handle('coverage', wrap((job) => pipeline.coverage(loadSettings(), job, progress)));
+ipcMain.handle('format:defaults', wrap(() => ({ defaults: DEFAULT_FORMAT, fonts: FONTS })));
+ipcMain.handle('format:fromInstructions', wrap((job) => pipeline.formatFromInstructions(loadSettings(), job, progress)));
 ipcMain.handle('fixSection', wrap((p) => pipeline.fixSection(loadSettings(), p.job, p.idx, p.fixes, progress)));
 ipcMain.handle('slides', wrap((job) => pipeline.slides(loadSettings(), job, progress)));
 ipcMain.handle('styleCard', wrap(async (p) => {
@@ -266,7 +269,7 @@ ipcMain.handle('build', wrap(async (job) => {
   const courseFiles = (job.courseNotes || []).filter((n) => n.use && n.chars > 0).map((n) => n.name);
   let glossary = [];
   if (job.wantGlossary && job.wantWord) { try { glossary = await pipeline.glossary(loadSettings(), { sections: cit.sections }, progress); } catch {} }
-  const data = { glossary, title: job.title, profile: job.profile, sections: cit.sections, sources, images, date, slides: job.slides, logo, courseFiles };
+  const data = { glossary, title: job.title, profile: job.profile, sections: cit.sections, sources, images, date, slides: job.slides, logo, courseFiles, format: job.format };
   const files = [];
   const base = safeName(job.title);
   let bib = null;

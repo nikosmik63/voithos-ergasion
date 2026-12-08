@@ -4,7 +4,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const STEPS = ['Θέμα', 'Έρευνα', 'Περίγραμμα', 'Κείμενο', 'Φωτογραφίες', 'Αρχεία'];
 
 let S = {
-  step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null,
+  step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null, format: null, formatFor: '', formatFound: [], limits: {},
   notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null
 };
 let settings = { profile: {} };
@@ -181,7 +181,7 @@ async function saveProfile() {
 /* ---------- Βήμα 2: Έρευνα ---------- */
 function jobBase() {
   return { topic: S.topic, instructions: S.instructions, myNotes: S.myNotes, pages: S.pages, slideCount: S.slideCount, minutes: S.minutes,
-    profile: settings.profile || {}, courseNotes: S.courseNotes, notes: S.notes, sources: S.sources, title: S.title, sections: S.sections };
+    profile: settings.profile || {}, courseNotes: S.courseNotes, notes: S.notes, sources: S.sources, title: S.title, sections: S.sections, format: getFmt() };
 }
 async function doResearch(extra) {
   view.innerHTML = '<h1>Ψάχνω πηγές…</h1><p class="hint">Ψάχνω σε επιστημονικές βάσεις (OpenAlex, PubMed) και στο ίντερνετ, και ελέγχω ποιες πηγές είναι αξιόπιστες. Παίρνει περίπου ένα με δύο λεπτά.</p>';
@@ -289,6 +289,7 @@ async function writeSection(i) {
   persist();
 }
 async function writeAll() {
+  try { await formatCore(); } catch {}
   stepText();
   try {
     await parallel(S.sections.map((_, i) => i).filter((i) => !S.sections[i].text), PAR, async (i) => { await writeSection(i); stepText(true); });
@@ -336,6 +337,7 @@ async function fixSelected() {
   const by = {};
   sel.forEach((x) => (by[x.sectionIndex] = by[x.sectionIndex] || []).push(x));
   try {
+    pushUndo();
     for (const idx of Object.keys(by)) {
       S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Διορθώνω την ενότητα ${+idx + 1}…`);
     }
@@ -344,9 +346,9 @@ async function fixSelected() {
   } catch (e) { showErr(e); }
 }
 function coveragePanel() {
-  if (!S.coverage || !S.coverage.length) return '';
+  if (!S.coverage || !S.coverage.length) return String(S.instructions || '').trim() && S.sections.length && S.sections.every((s) => s.text) ? '<div class="card"><button class="sec small" id="reCov">📋 Έλεγχος κάλυψης των οδηγιών του εκπαιδευτή</button></div>' : '';
   const ic = { ok: '✅', partial: '🟡', missing: '❌' };
-  return `<div class="card"><b>📋 Κάλυψη των οδηγιών του εκπαιδευτή</b>${S.coverage.map((c) => `<div style="margin:5px 0">${ic[c.status]} ${esc(c.req)}<br><small>${esc(c.note)}</small></div>`).join('')}</div>`;
+  return `<div class="card"><b>📋 Κάλυψη των οδηγιών του εκπαιδευτή</b>${S.coverage.map((c) => `<div style="margin:5px 0">${ic[c.status]} ${esc(c.req)}<br><small>${esc(c.note)}</small></div>`).join('')}<button class="sec small" id="reCov" style="margin-top:6px">↻ Έλεγχος ξανά (μετά τις αλλαγές σου)</button></div>`;
 }
 async function secondOpinion() {
   try {
@@ -366,30 +368,189 @@ function reviewPanel() {
 }
 const paras = (t) => String(t || '').split(/\n\s*\n/).filter((x) => x.trim());
 const MODES = [['simple', 'Πιο απλά'], ['short', 'Πιο σύντομα'], ['example', 'Με παράδειγμα'], ['formal', 'Πιο επίσημα']];
+/* ---------- Μορφοποίηση και επεξεργασία κειμένου ---------- */
+// Οι προεπιλογές και οι γραμματοσειρές έρχονται από το lib/format.js (main) κατά την εκκίνηση
+let FMT_DEF = { font: 'Arial', size: 12, lineSpacing: 1.5, align: 'justify', marginTop: 2.5, marginBottom: 2.5, marginLeft: 3, marginRight: 2.5, spaceAfter: 8, indent: 0, blackHeadings: false, pageNumbers: true, headerTitle: true };
+let FMT_FONTS = ['Times New Roman', 'Arial', 'Calibri'];
+const getFmt = () => ({ ...FMT_DEF, ...(S.format || {}) });
+const wordCount = (t) => (String(t || '').replace(/\[\[ΕΛΕΓΧΟΣ:[^\]]*\]\]/g, ' ').replace(/\s?\[\d+(?:\s*[,;–-]\s*\d+)*\]/g, ' ').replace(/[*#|]/g, ' ').match(/[\p{L}\p{N}]+/gu) || []).length;
+const fmtNum = (n) => Number(n).toLocaleString('el-GR');
+
+// Διαβάζει τη μορφοποίηση από τις οδηγίες του εκπαιδευτή και την εφαρμόζει (μία φορά ανά κείμενο οδηγιών, εκτός αν ζητηθεί ξανά)
+async function formatCore(force) {
+  const ins = String(S.instructions || '').trim();
+  if (!ins) return null;
+  if (!force && S.formatFor === ins) return null;
+  const r = await call('format:fromInstructions', { instructions: S.instructions }, 'Διαβάζω τη μορφοποίηση από τις οδηγίες του εκπαιδευτή…');
+  S.format = { ...getFmt(), ...r.format }; S.formatFor = ins; S.formatFound = r.found || []; S.limits = r.limits || {};
+  persist();
+  return r;
+}
+
+// Αναίρεση αλλαγών στο κείμενο (τελευταίες 30)
+const undoStack = [];
+function pushUndo() { undoStack.push(JSON.stringify(S.sections.map((s) => s.text || ''))); if (undoStack.length > 30) undoStack.shift(); }
+function undo() {
+  const last = undoStack.pop();
+  if (!last) return status('Δεν υπάρχει κάτι να αναιρεθεί.');
+  const t = JSON.parse(last);
+  S.sections.forEach((s, i) => { if (t[i] !== undefined) s.text = t[i]; });
+  S.slides = []; S.speech = null; persist(); stepText(true); status('Αναιρέθηκε η τελευταία αλλαγή.');
+}
+
+// Ζωντανή προεπισκόπηση: τα πεδία κειμένου παίρνουν γραμματοσειρά, μέγεθος, διάστιχο, στοίχιση και πλάτος σελίδας του Word
+function applyPreview() {
+  let el = document.getElementById('fmtStyle');
+  if (!el) { el = document.createElement('style'); el.id = 'fmtStyle'; document.head.appendChild(el); }
+  const f = getFmt();
+  el.textContent = `textarea.para{font-family:"${String(f.font).replace(/["\\]/g, '')}",serif;font-size:${(f.size * 4 / 3).toFixed(1)}px;line-height:${f.lineSpacing};text-align:${f.align === 'justify' ? 'justify' : 'left'};width:min(100%,${Math.max(8, 21 - f.marginLeft - f.marginRight).toFixed(1)}cm)}`;
+}
+
+function counterHtml() {
+  const f = getFmt(), lim = S.limits || {};
+  const w = S.sections.reduce((n, s) => n + wordCount(s.text), 0);
+  const pg = Math.max(1, Math.round(w / (330 * Math.pow(12 / f.size, 2) * (1.5 / f.lineSpacing))));
+  let cls = 'card', note = '';
+  if (lim.maxWords && w > lim.maxWords) { cls = 'err'; note = ` — ξεπερνά το όριο των ${fmtNum(lim.maxWords)} λέξεων κατά ${fmtNum(w - lim.maxWords)}`; }
+  else if (lim.minWords && w < lim.minWords) { cls = 'warn'; note = ` — λείπουν ${fmtNum(lim.minWords - w)} λέξεις για το ελάχιστο των ${fmtNum(lim.minWords)}`; }
+  else if (lim.maxWords) note = ` — εντός ορίου (μέχρι ${fmtNum(lim.maxWords)})`;
+  return `<div class="${cls}" id="wcBox" style="margin:0">📏 <b>${fmtNum(w)} λέξεις</b> · περίπου ${pg} ${pg === 1 ? 'σελίδα' : 'σελίδες'} στο Word${note}</div>`;
+}
+function updateCounter() {
+  const b = $('#wcBox'); if (b) b.outerHTML = counterHtml();
+  S.sections.forEach((s, i) => { const el = view.querySelector(`[data-wc="${i}"]`); if (el) el.textContent = `${fmtNum(wordCount(s.text))} λέξεις`; });
+}
+
+function formatPanel() {
+  const f = getFmt(); const found = S.formatFound || []; const hasIns = String(S.instructions || '').trim();
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`;
+  const fonts = FMT_FONTS.includes(f.font) ? FMT_FONTS : [f.font, ...FMT_FONTS];
+  const lines = [[1, 'Μονό'], [1.15, '1,15'], [1.5, '1,5'], [2, 'Διπλό']]; if (!lines.some(([v]) => v === f.lineSpacing)) lines.push([f.lineSpacing, String(f.lineSpacing).replace('.', ',')]);
+  const num = (id, v, min, max, step) => `<input type="number" id="${id}" value="${v}" min="${min}" max="${max}" step="${step}">`;
+  const col = (label, inner) => `<div style="min-width:110px"><label>${label}</label>${inner}</div>`;
+  return `<details class="card" id="fmtCard" open><summary>📐 Μορφοποίηση εγγράφου (Word)</summary>
+    <p class="hint">${found.length ? '✅ Από τις οδηγίες του εκπαιδευτή διάβασα: <b>' + esc(found.join(' · ')) + '</b>.' : hasIns ? 'Στις οδηγίες δεν βρήκα ρητή μορφοποίηση· ισχύουν οι προεπιλογές.' : 'Δεν έχεις βάλει οδηγίες εκπαιδευτή· ισχύουν οι προεπιλογές.'} Ό,τι αλλάξεις εδώ φαίνεται στο κείμενο παρακάτω και εφαρμόζεται στο αρχείο Word.</p>
+    <div class="row">${col('Γραμματοσειρά', `<select id="fFont">${fonts.map((x) => opt(x, x, f.font)).join('')}</select>`)}
+      ${col('Μέγεθος (pt)', num('fSize', f.size, 8, 20, 1))}
+      ${col('Διάστιχο', `<select id="fLine">${lines.map(([v, l]) => opt(v, l, f.lineSpacing)).join('')}</select>`)}
+      ${col('Στοίχιση', `<select id="fAlign">${opt('justify', 'Πλήρης', f.align)}${opt('left', 'Αριστερή', f.align)}</select>`)}</div>
+    <div class="row">${col('Περιθώριο άνω (εκ.)', num('fMT', f.marginTop, 0.5, 6, 0.1))}${col('Περιθώριο κάτω (εκ.)', num('fMB', f.marginBottom, 0.5, 6, 0.1))}${col('Περιθώριο αριστερά (εκ.)', num('fML', f.marginLeft, 0.5, 6, 0.1))}${col('Περιθώριο δεξιά (εκ.)', num('fMR', f.marginRight, 0.5, 6, 0.1))}</div>
+    <div class="row">${col('Κενό μετά την παράγραφο (pt)', num('fSA', f.spaceAfter, 0, 24, 1))}${col('Εσοχή πρώτης γραμμής (εκ.)', num('fInd', f.indent, 0, 3, 0.25))}</div>
+    <label class="chk"><input type="checkbox" id="fPN" ${f.pageNumbers ? 'checked' : ''}> Αρίθμηση σελίδων στο τέλος κάθε σελίδας</label>
+    <label class="chk"><input type="checkbox" id="fHT" ${f.headerTitle ? 'checked' : ''}> Τίτλος της εργασίας στην κεφαλίδα</label>
+    <label class="chk"><input type="checkbox" id="fBH" ${f.blackHeadings ? 'checked' : ''}> Τίτλοι σε μαύρο χρώμα (αντί για μπλε)</label>
+    <details style="margin-top:6px"><summary>Οδηγίες του εκπαιδευτή (άλλαξέ τες ή πρόσθεσε)</summary><textarea id="fIns" placeholder="π.χ. Πλήρης στοίχιση, 1.5 διάστιχο, Times New Roman, έκταση μέχρι 2.000 λέξεις">${esc(S.instructions)}</textarea></details>
+    <div class="row" style="margin-top:8px;gap:8px"><button class="sec small" id="fRead" style="flex:0 0 auto">📖 Διάβασε τη μορφοποίηση από τις οδηγίες</button><button class="sec small" id="fReset" style="flex:0 0 auto">↺ Προεπιλογές</button></div>
+  </details>`;
+}
+function bindFormat() {
+  const setF = (k, v) => { S.format = { ...getFmt(), [k]: v }; persist(); applyPreview(); updateCounter(); };
+  const nums = { fSize: 'size', fMT: 'marginTop', fMB: 'marginBottom', fML: 'marginLeft', fMR: 'marginRight', fSA: 'spaceAfter', fInd: 'indent' };
+  Object.entries(nums).forEach(([id, k]) => { const el = $('#' + id); if (el) el.oninput = () => { const v = parseFloat(String(el.value).replace(',', '.')); if (Number.isFinite(v)) setF(k, v); }; });
+  [['fFont', 'font', String], ['fLine', 'lineSpacing', Number], ['fAlign', 'align', String]].forEach(([id, k, cast]) => { const el = $('#' + id); if (el) el.onchange = () => setF(k, cast(el.value)); });
+  [['fPN', 'pageNumbers'], ['fHT', 'headerTitle'], ['fBH', 'blackHeadings']].forEach(([id, k]) => { const el = $('#' + id); if (el) el.onchange = () => setF(k, el.checked); });
+  const ins = $('#fIns'); if (ins) ins.oninput = () => { S.instructions = ins.value; persist(); };
+  $('#fRead').onclick = async () => {
+    if (!String(S.instructions || '').trim()) return showErr(new Error('Δεν υπάρχουν οδηγίες εκπαιδευτή. Γράψε τις στο πεδίο «Οδηγίες του εκπαιδευτή» εδώ πάνω ή στο βήμα 1.'));
+    try { const r = await formatCore(true); stepText(true); status(r && r.found.length ? 'Εφαρμόστηκε: ' + r.found.join(' · ') : 'Δεν βρήκα ρητή μορφοποίηση στις οδηγίες.'); } catch (e) { showErr(e); }
+  };
+  $('#fReset').onclick = () => { S.format = null; S.formatFound = []; S.formatFor = String(S.instructions || '').trim(); persist(); stepText(true); status('Επαναφέρθηκαν οι προεπιλεγμένες ρυθμίσεις μορφοποίησης.'); };
+}
+
+// Εργαλεία επεξεργασίας κειμένου
+function wrapSel(ta, mark) {
+  if (!ta) return;
+  pushUndo();
+  const v = ta.value; let s = ta.selectionStart, e = ta.selectionEnd;
+  if (s === e) {
+    const isW = (c) => /[\p{L}\p{N}_-]/u.test(c || '');
+    while (s > 0 && isW(v[s - 1])) s--;
+    while (e < v.length && isW(v[e])) e++;
+    if (s === e) { undoStack.pop(); return status('Επίλεξε πρώτα (με το ποντίκι) τις λέξεις που θέλεις, ή βάλε τον δρομέα μέσα σε μια λέξη.'); }
+  } else { while (s < e && /\s/.test(v[s])) s++; while (e > s && /\s/.test(v[e - 1])) e--; }
+  const m = mark.length;
+  const around = v.slice(s - m, s) === mark && v.slice(e, e + m) === mark && (m === 2 || (v[s - 2] !== '*' && v[e + 1] !== '*'));
+  let out, cs, ce;
+  if (around) { out = v.slice(0, s - m) + v.slice(s, e) + v.slice(e + m); cs = s - m; ce = e - m; }
+  else { out = v.slice(0, s) + mark + v.slice(s, e) + mark + v.slice(e); cs = s + m; ce = e + m; }
+  ta.value = out; ta.setSelectionRange(cs, ce); ta.dispatchEvent(new Event('input')); ta.focus();
+}
+function toggleHeading(p) {
+  const lines = p.split('\n'); const isH = /^#{2,4}\s/.test(lines[0]);
+  lines[0] = isH ? lines[0].replace(/^#{2,4}\s+/, '') : '## ' + lines[0].replace(/^([-•*]|\d{1,2}[.)])\s+/, '');
+  return lines.join('\n');
+}
+function toggleList(p, ordered) {
+  const lines = p.split('\n').filter((l) => l.trim()); const bul = /^\s*[-•*]\s+/, num = /^\s*\d{1,2}[.)]\s+/, re = ordered ? num : bul;
+  if (lines.every((l) => re.test(l))) return lines.map((l) => l.replace(re, '')).join('\n');
+  return lines.map((l, n) => (ordered ? `${n + 1}. ` : '- ') + l.replace(bul, '').replace(num, '').replace(/^#{2,4}\s+/, '')).join('\n');
+}
+function toolbar(i, k, isTable) {
+  const b = (act, label, title) => `<button class="sec small" data-tool="${i}:${k}:${act}" title="${title}" style="flex:0 0 auto">${label}</button>`;
+  return `<div class="tb">${isTable ? '' : b('b', '<b>B</b>', 'Έντονα: επίλεξε λέξεις και πάτα') + b('i', '<i>I</i>', 'Πλάγια: επίλεξε λέξεις και πάτα') + b('h', 'Υπότιτλος', 'Κάνε την παράγραφο υπότιτλο (ξανά για να γυρίσει)') + b('ul', '• Κουκκίδες', 'Κάνε τις γραμμές κουκκίδες') + b('ol', '1. Αρίθμηση', 'Κάνε τις γραμμές αριθμημένη λίστα')}<span style="flex:1"></span>${b('up', '↑', 'Μετακίνηση πάνω') + b('dn', '↓', 'Μετακίνηση κάτω') + b('del', '✕', 'Διαγραφή παραγράφου (υπάρχει «Αναίρεση»)')}</div>`;
+}
+function findReplaceCard() {
+  return `<details class="card"><summary>🔎 Βρες και αντικατάστησε σε όλο το κείμενο</summary>
+    <div class="row" style="align-items:end"><div><label>Βρες</label><input type="text" id="frFind"></div><div><label>Αντικατάστησε με</label><input type="text" id="frRep"></div><button class="sec" id="frGo" style="flex:0 0 auto">Αντικατάσταση όλων</button></div>
+    <label class="chk"><input type="checkbox" id="frCase"> Να ξεχωρίζουν κεφαλαία και πεζά</label></details>`;
+}
+
 function stepText(keepScroll) {
   const y = view.scrollTop;
-  renderNav();
+  renderNav(); applyPreview();
   const marks = S.sections.reduce((n, s) => n + ((s.text || '').match(/\[\[ΕΛΕΓΧΟΣ/g) || []).length, 0);
-  view.innerHTML = `<h1>Κείμενο</h1><p class="hint">Διάβασε κάθε παράγραφο. Με τα κουμπιά κάτω από κάθε παράγραφο την ξαναγράφεις πιο απλά, πιο σύντομα, με παράδειγμα ή πιο επίσημα. Τα σημεία <b>[[ΕΛΕΓΧΟΣ: …]]</b> θέλουν δική σου επαλήθευση· στο Word βγαίνουν κίτρινα.</p>
-  ${marks ? `<div class="warn">⚠ ${marks} σημεία περιμένουν έλεγχο.</div>` : ''}
-  ${S.review ? reviewPanel() : ''}
-  ${coveragePanel()}
-  ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b>
-    ${s.text ? paras(s.text).map((pt, k) => `<textarea data-t="${i}" data-k="${k}" style="width:100%;margin-top:8px;min-height:60px">${esc(pt)}</textarea>${pt.trim().startsWith('|') ? '' : `<div class="row" style="gap:6px;margin-top:2px">${MODES.map(([m, l]) => `<button class="sec small" data-rw="${i}:${k}:${m}" style="flex:0 0 auto">${l}</button>`).join('')}</div>`}`).join('')
-      + `<div class="row" style="margin-top:8px;align-items:center"><select data-ang="${i}" style="flex:0 0 auto">${ANGLES.map(([v, l]) => `<option value="${v}" ${s.angle === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="sec small" data-re="${i}" style="flex:0 0 auto">↻ Ξανάγραψε όλη την ενότητα</button></div>` : '<p class="hint">Γράφεται…</p>'}</div>`).join('')}`;
+  view.innerHTML = `<h1>Κείμενο</h1><p class="hint">Διάβασε κάθε παράγραφο και διόρθωσέ την όπως θες: γράψε μέσα της, κάνε λέξεις <b>έντονες</b> ή <i>πλάγιες</i>, μετακίνησέ τη, ή ζήτα να ξαναγραφτεί πιο απλά, πιο σύντομα, με παράδειγμα ή πιο επίσημα. Τα σημεία <b>[[ΕΛΕΓΧΟΣ: …]]</b> θέλουν δική σου επαλήθευση· στο Word βγαίνουν κίτρινα.</p>
+   ${formatPanel()}
+   <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
+   ${marks ? `<div class="warn">⚠ ${marks} σημεία περιμένουν έλεγχο.</div>` : ''}
+   ${S.review ? reviewPanel() : ''}
+   ${coveragePanel()}
+   ${findReplaceCard()}
+   ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b> <small data-wc="${i}" style="color:#667">${fmtNum(wordCount(s.text))} λέξεις</small>
+     ${s.text ? paras(s.text).map((pt, k) => { const tbl = pt.trim().startsWith('|'); return `${toolbar(i, k, tbl)}<textarea class="para" data-t="${i}" data-k="${k}" style="margin-top:4px;min-height:60px">${esc(pt)}</textarea>${tbl ? '' : `<div class="row" style="gap:6px;margin-top:2px">${MODES.map(([m, l]) => `<button class="sec small" data-rw="${i}:${k}:${m}" style="flex:0 0 auto">${l}</button>`).join('')}</div>`}`; }).join('')
+       + `<div class="row" style="margin-top:10px;align-items:flex-end"><div style="flex:1"><textarea class="para" id="np${i}" placeholder="Πρόσθεσε εδώ νέα παράγραφο στο τέλος της ενότητας…" style="min-height:44px"></textarea></div><button class="sec small" data-np="${i}" style="flex:0 0 auto">＋ Πρόσθεσε παράγραφο</button></div>`
+       + `<div class="row" style="margin-top:8px;align-items:center"><select data-ang="${i}" style="flex:0 0 auto">${ANGLES.map(([v, l]) => `<option value="${v}" ${s.angle === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="sec small" data-re="${i}" style="flex:0 0 auto">↻ Ξανάγραψε όλη την ενότητα</button></div>` : '<p class="hint">Γράφεται…</p>'}</div>`).join('')}`;
   const grow = (el) => { el.style.height = 'auto'; el.style.height = Math.max(60, el.scrollHeight + 4) + 'px'; };
+  bindFormat();
+  $('#undoBtn').onclick = undo;
   view.querySelectorAll('[data-t]').forEach((el) => { grow(el); el.oninput = () => {
-    grow(el); const i = +el.dataset.t; const ps = paras(S.sections[i].text); ps[+el.dataset.k] = el.value; S.sections[i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); }; });
+    grow(el); const i = +el.dataset.t; const ps = paras(S.sections[i].text); ps[+el.dataset.k] = el.value; S.sections[i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); updateCounter(); }; });
+  view.querySelectorAll('[data-tool]').forEach((b) => b.onclick = () => {
+    const [si, pk, act] = b.dataset.tool.split(':'); const i = +si, k = +pk;
+    if (act === 'b' || act === 'i') return wrapSel(view.querySelector(`textarea[data-t="${i}"][data-k="${k}"]`), act === 'b' ? '**' : '*');
+    pushUndo(); const ps = paras(S.sections[i].text);
+    if (act === 'up' && k > 0) [ps[k - 1], ps[k]] = [ps[k], ps[k - 1]];
+    else if (act === 'dn' && k < ps.length - 1) [ps[k + 1], ps[k]] = [ps[k], ps[k + 1]];
+    else if (act === 'del') ps.splice(k, 1);
+    else if (act === 'h') ps[k] = toggleHeading(ps[k]);
+    else if (act === 'ul') ps[k] = toggleList(ps[k], false);
+    else if (act === 'ol') ps[k] = toggleList(ps[k], true);
+    S.sections[i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); stepText(true);
+  });
+  view.querySelectorAll('[data-np]').forEach((b) => b.onclick = () => {
+    const i = +b.dataset.np, v = ($('#np' + i).value || '').trim(); if (!v) return status('Γράψε πρώτα το κείμενο της νέας παραγράφου.');
+    pushUndo(); S.sections[i].text = (String(S.sections[i].text || '').trim() ? S.sections[i].text.trim() + '\n\n' : '') + v; S.slides = []; S.speech = null; persist(); stepText(true);
+  });
+  $('#frGo').onclick = () => {
+    const a = $('#frFind').value; if (!a) return status('Γράψε τι να βρω.');
+    const re = new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $('#frCase').checked ? 'g' : 'gi');
+    const count = S.sections.reduce((n, s) => n + ((s.text || '').match(re) || []).length, 0);
+    if (!count) return status('Δεν βρέθηκε «' + a + '» στο κείμενο.');
+    pushUndo(); const b = $('#frRep').value;
+    S.sections.forEach((s) => { s.text = (s.text || '').replace(re, () => b); });
+    S.slides = []; S.speech = null; persist(); stepText(true); status(`Αντικαταστάθηκαν ${count} σημεία.`);
+  };
   view.querySelectorAll('[data-rw]').forEach((b) => b.onclick = async () => {
     const [i, k, mode] = b.dataset.rw.split(':'); const ps = paras(S.sections[+i].text);
-    try { ps[+k] = await call('rewrite', { job: jobBase(), idx: +i, text: ps[+k], mode }, 'Ξαναγράφω την παράγραφο…'); S.sections[+i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); stepText(true); } catch (e) { showErr(e); }
+    try { const nt = await call('rewrite', { job: jobBase(), idx: +i, text: ps[+k], mode }, 'Ξαναγράφω την παράγραφο…'); pushUndo(); ps[+k] = nt; S.sections[+i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); stepText(true); } catch (e) { showErr(e); }
   });
   view.querySelectorAll('[data-ang]').forEach((el) => el.onchange = () => { S.sections[+el.dataset.ang].angle = el.value; persist(); });
   view.querySelectorAll('[data-r]').forEach((c) => c.onchange = () => { S.review[+c.dataset.r].on = c.checked; persist(); });
   if ($('#fixSel')) $('#fixSel').onclick = fixSelected;
   if ($('#reRev')) $('#reRev').onclick = async () => { await polish(); };
   if ($('#op2')) $('#op2').onclick = secondOpinion;
-  view.querySelectorAll('[data-re]').forEach((b) => b.onclick = async () => { try { await writeSection(+b.dataset.re); stepText(); } catch (e) { showErr(e); } });
+  if ($('#reCov')) $('#reCov').onclick = async () => { try { S.coverage = await call('coverage', jobBase(), 'Έλεγχος κάλυψης των οδηγιών του εκπαιδευτή…'); persist(); stepText(true); } catch (e) { showErr(e); } };
+  view.querySelectorAll('[data-re]').forEach((b) => b.onclick = async () => { try { pushUndo(); await writeSection(+b.dataset.re); stepText(); } catch (e) { showErr(e); } });
   bar(true, 'Φωτογραφίες →', () => {
     if (S.sections.some((s) => !s.text)) return showErr(new Error('Περίμενε να γραφτούν όλες οι ενότητες.'));
     go(4);
@@ -477,7 +638,7 @@ async function autoRun() {
   try {
     S.notes = ''; S.sources = []; S.maxStep = 0; S.imagesAuto = true;
     autoView(0); await researchCore(); persist();
-    stage = 1; autoView(1); await outlineCore();
+    stage = 1; autoView(1); await outlineCore(); try { await formatCore(); } catch {}
     stage = 2; stageT0 = 0; autoView(2);
     await parallel(S.sections.map((_, i) => i), PAR, async (i) => { await writeSection(i); autoView(2); });
     stage = 3; autoView(3); S.step = 3; S.maxStep = 3;
@@ -632,6 +793,7 @@ $('#btnHelp').onclick = () => {
 /* ---------- Εκκίνηση ---------- */
 (async () => {
   settings = (await window.api.call('settings:get')).data || settings;
+  try { const fd = (await window.api.call('format:defaults')).data; if (fd) { FMT_DEF = fd.defaults; FMT_FONTS = fd.fonts; } } catch {}
   document.body.style.zoom = settings.bigFont ? '1.2' : '1';
   const draft = (await window.api.call('draft:load')).data;
   if (draft && draft.topic) {

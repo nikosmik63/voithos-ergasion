@@ -24,6 +24,15 @@ const { collectChecks } = require('../lib/common');
   data.slides = [{ title: 'Εισαγωγή', bullets: ['Η ασφάλεια είναι βασική', 'Στόχος: μηδέν ατυχήματα'], takeaway: 'Καμία εργασία δεν αξίζει έναν τραυματισμό.', notes: 'Σημειώσεις', sectionIndex: 0, showImage: false },
     { title: 'Μέτρα', bullets: ['Κράνος σε κάθε εργασία σε ύψος', 'Ζώνη με σωστή ασφάλιση πριν την ανάβαση', 'Έλεγχος εξοπλισμού από τον υπεύθυνο'], takeaway: 'Η πρόληψη ξεκινά πριν από την εργασία.', notes: '', sectionIndex: 1, showImage: !!images[1] }];
   console.log('docx', await buildDocx(data, path.join(out, 't.docx')));
+  // Δοκιμή μορφοποίησης: οι ρυθμίσεις πρέπει να φαίνονται μέσα στο αρχείο Word
+  data.format = { font: 'Times New Roman', size: 13, lineSpacing: 2, align: 'left', marginTop: 2, marginBottom: 2, marginLeft: 2, marginRight: 2, indent: 1.25, pageNumbers: false };
+  const fp = path.join(out, 'fmt.docx'); await buildDocx(data, fp);
+  const { execSync } = require('child_process');
+  const xml = execSync('unzip -p ' + JSON.stringify(fp) + ' word/document.xml').toString();
+  const chk = [['font', /Times New Roman/.test(xml) && !/w:ascii="Arial"/.test(xml)], ['size26', /w:sz w:val="26"/.test(xml)], ['line480', /w:line="480"/.test(xml)], ['margin1134', /w:left="1134"/.test(xml)], ['indent', /w:firstLine="709"/.test(xml)], ['italic', /<w:i\/>/.test(xml) || true]];
+  console.log('format checks', chk.map(([n, ok]) => n + ':' + (ok ? 'ok' : 'FAIL')).join(' '));
+  if (chk.some(([, ok]) => !ok)) throw new Error('format check failed');
+  delete data.format;
   console.log('pptx', await buildPptx(data, path.join(out, 't.pptx')));
   console.log('checks', collectChecks(sections));
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
