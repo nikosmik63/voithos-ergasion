@@ -3,10 +3,11 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const STEPS = ['Θέμα', 'Έρευνα', 'Περίγραμμα', 'Κείμενο', 'Φωτογραφίες', 'Αρχεία'];
 
-let S = {
+const freshState = () => ({
   step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null, format: null, formatFor: '', formatFound: [], limits: {},
-  notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null
-};
+  notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null, workId: '', course: '', basedOn: '', simAck: '', briefTopics: [], briefSummary: []
+});
+let S = freshState();
 let settings = { profile: {} };
 let busy = false;
 
@@ -93,11 +94,31 @@ function showErr(e) {
 }
 
 let saveT;
-function persist() { clearTimeout(saveT); saveT = setTimeout(() => window.api.call('draft:save', S), 400); }
+function persist() { clearTimeout(saveT); saveT = setTimeout(flush, 400); }
+// Κάθε εργασία αποθηκεύεται χωριστά· σώζεται μόνο όταν έχει θέμα ή κείμενο
+async function flush() {
+  clearTimeout(saveT);
+  if (!S.workId || !(String(S.topic || '').trim() || (S.sections || []).length)) return;
+  if (!S.course) S.course = (settings.profile || {}).course || '';
+  try { await window.api.call('works:save', { id: S.workId, state: S }); } catch {}
+}
+function newWork() {
+  S = freshState(); S.workId = 'w' + Date.now().toString(36); S.course = (settings.profile || {}).course || '';
+  if (typeof undoStack !== 'undefined') undoStack.length = 0;
+  document.body.classList.remove('lib');
+}
+async function openWork(id, step) {
+  await flush();
+  const r = await window.api.call('works:load', id); if (!r.ok) throw new Error(r.error);
+  S = { ...freshState(), ...r.data, workId: id }; if (typeof step === 'number') S.step = step;
+  if (typeof undoStack !== 'undefined') undoStack.length = 0;
+  document.body.classList.remove('lib'); render();
+}
 
 const STEP_DESC = ['Γράφεις το θέμα και τις οδηγίες', 'Συγκεντρώνονται πηγές και υλικό', 'Διαλέγεις τις ενότητες της εργασίας', 'Διαβάζεις, διορθώνεις και μορφοποιείς το κείμενο', 'Διαλέγεις φωτογραφίες και σχεδιαγράμματα', 'Φτιάχνονται τα αρχεία Word και PowerPoint'];
 function renderStage() {
   const el = $('#segs'); if (!el) return;
+  const wl = $('#stageWork'); if (wl) wl.innerHTML = `<span>📄 Εργασία:</span><b>${esc(S.title || S.topic || 'Νέα εργασία (δεν έχει θέμα ακόμα)')}</b>${S.course ? `<span>· ${esc(S.course)}</span>` : ''}${S.basedOn ? '<span>· αντίγραφο για βελτίωση</span>' : ''}`;
   el.innerHTML = STEPS.map((t, i) => `<i class="${i < S.step ? 'd' : i === S.step ? 'c' : ''}" title="${i + 1}. ${t}"></i>`).join('');
   const nx = STEPS[S.step + 1];
   $('#stageInfo').innerHTML = `<b>Βήμα ${S.step + 1} από ${STEPS.length} · ${STEPS[S.step]}</b><span>${STEP_DESC[S.step] || ''}</span>${nx ? `<em>Επόμενο: ${nx}</em>` : '<em>Τελευταίο βήμα</em>'}`;
@@ -110,6 +131,7 @@ function renderNav() {
 }
 function go(n) { S.step = n; S.maxStep = Math.max(S.maxStep || 0, n); persist(); render(); }
 function render() {
+  document.body.classList.remove('lib');
   renderNav(); view.scrollTop = 0;
   [stepTopic, stepResearch, stepOutline, stepText, stepImages, stepFiles][S.step]();
 }
@@ -122,6 +144,75 @@ function bar(back, nextLabel, nextFn, nextClass = '') {
 }
 const bind = (id, key, num) => { const el = $('#' + id); el.oninput = () => { S[key] = num ? +el.value : el.type === 'checkbox' ? el.checked : el.value; persist(); }; };
 
+/* ---------- Εμφάνιση Word: εξώφυλλο και χρώματα ---------- */
+function coverMini(key, acc) {
+  const a = '#' + acc, ln = 'background:#d9d6cc;height:3px;border-radius:2px;margin:3px auto;width:60%';
+  if (key === 'modern') return `<div class="pg"><div style="position:absolute;left:10px;top:34px;width:5px;height:20px;background:${a}"></div><div style="position:absolute;left:20px;top:38px;width:55px;height:5px;background:${a};border-radius:2px"></div><div style="${ln};position:absolute;left:20px;top:50px;width:40px;margin:0"></div></div>`;
+  if (key === 'band') return `<div class="pg"><div style="position:absolute;left:8px;right:8px;top:30px;height:26px;background:${a};border-radius:2px"></div><div style="position:absolute;left:24px;right:24px;top:41px;height:4px;background:#fff;border-radius:2px;opacity:.9"></div></div>`;
+  if (key === 'framed') return `<div class="pg"><div style="position:absolute;left:8px;right:8px;top:30px;height:26px;border:2px solid ${a};border-radius:2px"></div><div style="position:absolute;left:24px;right:24px;top:41px;height:4px;background:${a};border-radius:2px"></div></div>`;
+  return `<div class="pg"><div style="position:absolute;left:18px;right:18px;top:38px;height:5px;background:${a};border-radius:2px"></div><div style="position:absolute;left:12px;right:12px;top:48px;height:2px;background:${a}"></div><div style="${ln};position:absolute;left:20%;top:55px;margin:0"></div></div>`;
+}
+function designCard() {
+  const f = getFmt(); const pal = FMT_PAL[f.palette] || FMT_PAL.navy;
+  return `<div class="card" id="designCard"><b>🎨 Εμφάνιση του Word: εξώφυλλο και χρώματα</b> ${info('Διαλέγεις πώς θα φαίνεται το εξώφυλλο και ποιο χρώμα θα έχουν οι τίτλοι, οι γραμμές και οι πίνακες του Word. Δεν αλλάζει το χρώμα των γραμμάτων του κειμένου, που μένει μαύρο. Μπορείς να το αλλάξεις και αργότερα, πριν φτιάξεις τα αρχεία.')}
+    <div style="margin-top:8px;font-weight:600;font-size:14.5px">Εξώφυλλο</div>
+    <div class="dsg">${Object.entries(FMT_COV).map(([k, v]) => `<div class="cv ${f.coverStyle === k ? 'sel' : ''}" data-cv="${k}" title="${esc(v.desc || '')}">${coverMini(k, pal.accent)}${esc(v.name)}</div>`).join('')}</div>
+    <div style="font-weight:600;font-size:14.5px">Χρώμα (${esc(pal.name)})</div>
+    <div class="dsg"><div class="pal">${Object.entries(FMT_PAL).map(([k, v]) => `<div class="sw ${f.palette === k ? 'sel' : ''}" data-pl="${k}" title="${esc(v.name)}" style="background:#${v.accent}"></div>`).join('')}</div></div>
+    <label class="chk"><input type="checkbox" id="dBH" ${f.blackHeadings ? 'checked' : ''}> Μαύροι τίτλοι (χωρίς χρώμα, για πιο αυστηρή εμφάνιση)</label></div>`;
+}
+function bindDesign() {
+  const set = (k, v) => { S.format = { ...getFmt(), [k]: v }; persist(); const c = $('#designCard'); if (c) { c.outerHTML = designCard(); bindDesign(); } };
+  view.querySelectorAll('[data-cv]').forEach((e) => e.onclick = () => set('coverStyle', e.dataset.cv));
+  view.querySelectorAll('[data-pl]').forEach((e) => e.onclick = () => set('palette', e.dataset.pl));
+  const b = $('#dBH'); if (b) b.onchange = () => { S.format = { ...getFmt(), blackHeadings: b.checked }; persist(); };
+}
+
+/* ---------- Παρόμοιες εργασίες (να μη γίνεται η ίδια δουλειά δύο φορές) ---------- */
+const stem = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-zα-ω0-9]+/).filter((w) => w.length > 3).map((w) => w.slice(0, 6));
+function similarity(a, b) { const A = new Set(stem(a)), B = new Set(stem(b)); if (A.size < 2 || B.size < 2) return 0; let i = 0; A.forEach((x) => { if (B.has(x)) i++; }); return i >= 2 ? i / Math.min(A.size, B.size) : 0; }
+async function similarWorks() {
+  if (String(S.topic || '').trim().length < 8) return [];
+  const list = (await window.api.call('works:list')).data || [];
+  return list.filter((m) => m.id !== S.workId && Math.max(similarity(S.topic, m.topic), similarity(S.topic, m.title)) >= 0.7);
+}
+async function drawSim() {
+  const box = $('#simBox'); if (!box) return;
+  const m = S.simAck === S.topic ? [] : await similarWorks();
+  box.innerHTML = m.length ? `<div class="sim"><b>⚠ Μοιάζει με εργασία που έχεις ήδη:</b>${m.map((x) => `<div style="margin:6px 0">«${esc(x.title)}» ${workStatus(x)}<br><button class="sec small" data-so="${x.id}">Άνοιγμα</button> <button class="sec small" data-sd="${x.id}">Αντίγραφο για βελτίωση</button></div>`).join('')}<button class="ghost small" id="simGo">Είναι διαφορετική εργασία, συνέχισε</button></div>` : '';
+  box.querySelectorAll('[data-so]').forEach((b) => b.onclick = () => openWork(b.dataset.so).catch(showErr));
+  box.querySelectorAll('[data-sd]').forEach((b) => b.onclick = async () => { try { await flush(); const r = await window.api.call('works:duplicate', { id: b.dataset.sd }); if (!r.ok) throw new Error(r.error); await openWork(r.data, 3); } catch (e) { showErr(e); } });
+  const g = $('#simGo'); if (g) g.onclick = () => { S.simAck = S.topic; persist(); drawSim(); };
+}
+
+/* ---------- Αναγνώριση απαιτήσεων από το έγγραφο ή τις οδηγίες του καθηγητή ---------- */
+function reqSummary(r) {
+  const out = [...(r.found || [])]; const l = r.limits || {};
+  if (l.maxWords) out.push(`μέχρι ${l.maxWords.toLocaleString('el-GR')} λέξεις`); if (l.minWords) out.push(`τουλάχιστον ${l.minWords.toLocaleString('el-GR')} λέξεις`);
+  if (r.pages) out.push(`περίπου ${r.pages} σελίδες`); if (r.deadline) out.push(`προθεσμία: ${r.deadline}`);
+  return out;
+}
+function applyBrief(r) {
+  S.format = { ...getFmt(), ...(r.format || {}) }; S.limits = r.limits || {}; S.formatFound = r.found || []; S.formatFor = String(r.instructions || '').trim();
+  if (r.pages) S.pages = r.pages;
+  S.briefSummary = reqSummary(r);
+}
+async function loadBrief() {
+  try {
+    const d = await window.api.call('doc:open'); if (!d.ok) throw new Error(d.error); if (!d.data) return;
+    const r = await call('brief:extract', { text: d.data.text }, 'Διαβάζω το έγγραφο του καθηγητή…');
+    S.instructions = r.instructions; applyBrief(r);
+    S.briefTopics = r.topics || [];
+    if (r.topics && r.topics.length === 1 && !String(S.topic || '').trim()) S.topic = r.topics[0];
+    persist(); stepTopic();
+    status(r.topics.length > 1 ? `Βρήκα ${r.topics.length} θέματα· διάλεξε ένα.` : 'Διάβασα το έγγραφο: οι οδηγίες και η μορφοποίηση μπήκαν αυτόματα.');
+  } catch (e) { showErr(e); }
+}
+async function readRequirements() {
+  const ins = String(S.instructions || '').trim(); if (!ins) return status('Γράψε πρώτα τις οδηγίες του καθηγητή.');
+  try { const r = await call('brief:extract', { text: ins }, 'Αναγνωρίζω τις απαιτήσεις από τις οδηγίες…'); applyBrief({ ...r, instructions: ins }); persist(); stepTopic(); status(S.briefSummary.length ? 'Αναγνώρισα: ' + S.briefSummary.join(' · ') : 'Δεν βρήκα ρητές απαιτήσεις μορφοποίησης ή έκτασης.'); } catch (e) { showErr(e); }
+}
+
 /* ---------- Βήμα 1: Θέμα ---------- */
 function stepTopic() {
   const p = settings.profile || {};
@@ -129,8 +220,13 @@ function stepTopic() {
   <div class="card"><b>📂 Έχεις ήδη έτοιμο έγγραφο;</b>${info('Αν έχεις γράψει ήδη μια εργασία (σε Word, PDF ή απλό κείμενο), την ανοίγεις εδώ. Το πρόγραμμα την χωρίζει σε ενότητες και μπορείς να την διορθώσεις, να αλλάξεις τη μορφή της (γραμματοσειρά, διάστιχο) ή να την ξαναγράψεις με άλλα λόγια. Δεν θα γραφτεί νέα εργασία.')} <span class="hint">Άνοιξέ το (docx, pdf, txt) για να το επεξεργαστείς, να αλλάξεις τη μορφοποίησή του ή να το διαφοροποιήσεις, χωρίς να γραφτεί εργασία από την αρχή.</span><br><button class="sec" id="openDoc" style="margin-top:8px">Άνοιγμα έτοιμου εγγράφου…</button></div>
   <h1>Τι εργασία έχεις να κάνεις;</h1>
   <p class="hint">Γράψε το θέμα και ό,τι σου είπε ο εκπαιδευτής. Όσο πιο αναλυτικά, τόσο καλύτερο το αποτέλεσμα.</p>
+  <div class="card"><b>📎 Έχεις το έγγραφο του καθηγητή;</b>${info('Αν ο καθηγητής σου έδωσε αρχείο Word ή PDF με το θέμα ή τις οδηγίες, πάτησε το κουμπί και διάλεξέ το. Η εφαρμογή το διαβάζει, βρίσκει μόνη της τα θέματα (αν δίνει παραπάνω από ένα, διαλέγεις εσύ), τις οδηγίες, τον αριθμό σελίδων, το όριο λέξεων και τη μορφοποίηση, και τα συμπληρώνει παρακάτω.')}<br><button class="sec" id="briefBtn" style="margin-top:8px">Φόρτωσε το έγγραφο του καθηγητή…</button></div>
+  ${(S.briefTopics || []).length > 1 ? `<div class="card"><b>Διάλεξε θέμα εργασίας:</b>${S.briefTopics.map((t, i) => `<label class="chk" style="font-weight:400"><input type="radio" name="bt" data-bt="${i}" ${S.topic === t ? 'checked' : ''}> ${esc(t)}</label>`).join('')}</div>` : ''}
   <label>Θέμα εργασίας</label><input type="text" id="topic" value="${esc(S.topic)}" placeholder="π.χ. Ασφάλεια και υγιεινή στον χώρο εργασίας">
+  <div id="simBox"></div>
   <label>Οδηγίες του εκπαιδευτή (αν υπάρχουν)</label><textarea id="instructions" placeholder="έκταση, δομή, τι πρέπει να περιέχει, προθεσμία…">${esc(S.instructions)}</textarea>
+  <div class="row" style="align-items:center;gap:10px;margin-top:6px"><button class="sec small" id="reqBtn" style="flex:0 0 auto">🔍 Αναγνώριση απαιτήσεων από τις οδηγίες</button>${info('Διαβάζει τις οδηγίες και βρίσκει μόνο του τη γραμματοσειρά, το διάστιχο, τη στοίχιση, τα περιθώρια, το όριο λέξεων και τον αριθμό σελίδων. Τα βλέπεις αμέσως παρακάτω και μπαίνουν στις ρυθμίσεις.')}</div>
+  ${(S.briefSummary || []).length ? `<div class="card" style="margin:8px 0">✅ <b>Αναγνώρισα:</b> ${esc(S.briefSummary.join(' · '))}</div>` : ''}
   <label>Δική σου εμπειρία ή στοιχεία που θέλεις να μπουν (προαιρετικό αλλά πολύ βοηθά)</label>
   <textarea id="myNotes" placeholder="π.χ. «δουλεύω σε ... και βλέπω ότι ...», παραδείγματα από την πρακτική σου άσκηση">${esc(S.myNotes)}</textarea>
   <div class="card"><b>Σημειώσεις του μαθήματος</b> <span class="hint">(προαιρετικό: pdf, docx, pptx, txt· η εργασία θα βασιστεί κυρίως σε αυτές)</span>
@@ -146,6 +242,7 @@ function stepTopic() {
   <label class="chk"><input type="checkbox" id="wantGlossary" ${S.wantGlossary ? 'checked' : ''}> Γλωσσάριο όρων στο τέλος του Word</label>
   <div class="card"><b>Λογότυπο σχολής</b> <span class="hint">(μπαίνει πάντα στο Word και στο PowerPoint)</span>
     <div class="row" style="align-items:center;margin-top:8px"><img id="logoPrev" alt="" style="max-height:70px;max-width:200px;flex:0 0 auto;display:none"><span id="logoTxt" class="hint">Δεν έχει επιλεγεί λογότυπο.</span><button class="sec" id="logoBtn" style="flex:0 0 auto">Επιλογή αρχείου…</button></div></div>
+  ${designCard()}
   <details open><summary>Στοιχεία εξωφύλλου (αποθηκεύονται για τις επόμενες εργασίες)</summary>
     <div class="row"><div><label>Ονοματεπώνυμο</label><input type="text" id="pName" value="${esc(p.name)}"></div>
     <div><label>ΣΑΕΚ (όνομα σχολής)</label><input type="text" id="pSchool" value="${esc(p.school)}"></div></div>
@@ -155,6 +252,10 @@ function stepTopic() {
     <div><label>Εξάμηνο / Τμήμα</label><input type="text" id="pSem" value="${esc(p.semester)}"></div></div>
   </details>`;
   ['topic', 'instructions', 'myNotes'].forEach((k) => bind(k, k));
+  bindDesign(); drawSim();
+  $('#briefBtn').onclick = loadBrief; $('#reqBtn').onclick = readRequirements;
+  view.querySelectorAll('[data-bt]').forEach((r) => r.onchange = () => { S.topic = S.briefTopics[+r.dataset.bt]; persist(); stepTopic(); });
+  $('#topic').addEventListener('input', () => { clearTimeout(window.__st); window.__st = setTimeout(drawSim, 700); });
   bind('pages', 'pages', true); bind('slideCount', 'slideCount', true); bind('minutes', 'minutes', true); bind('wantWord', 'wantWord'); bind('wantPpt', 'wantPpt'); bind('wantPdf', 'wantPdf'); bind('wantGlossary', 'wantGlossary');
   $('#pCourse').onchange = () => { const c = ((settings.courses || {})[$('#pCourse').value.trim()]); if (c && !S.topic.trim()) { Object.assign(S, c); stepTopic(); status('Φόρτωσα τις αποθηκευμένες ρυθμίσεις του μαθήματος.'); } };
   ['pName', 'pSchool', 'pSpec', 'pCourse', 'pInstr', 'pSem'].forEach((id) => { $('#' + id).oninput = () => { clearTimeout(window.__pt); window.__pt = setTimeout(saveProfile, 500); }; });
@@ -189,6 +290,8 @@ function stepTopic() {
     if (!$('#pSchool').value.trim()) { showErr(new Error('Γράψε το όνομα της ΣΑΕΚ στα στοιχεία σου, για να μπει στο εξώφυλλο και στην παρουσίαση.')); return false; }
     if (!settings.hasKey) { openSettings('Πρώτα βάλε το κλειδί Gemini.'); return false; }
     if (!S.wantWord && !S.wantPpt) { showErr(new Error('Διάλεξε Word ή PowerPoint.')); return false; }
+    if (S.simAck !== S.topic && (await similarWorks()).length && !confirm('Έχεις ήδη εργασία με παρόμοιο θέμα (δες την προειδοποίηση κάτω από το θέμα). Θες να ξεκινήσεις νέα παρόλα αυτά;')) { drawSim(); return false; }
+    if (S.sections.some((s) => s.text) && confirm('Αυτή η εργασία έχει ήδη κείμενο. Πάτα OK για να συνεχίσεις από εκεί που έμεινες (προτείνεται), ή Άκυρο για να ξεκινήσει από την αρχή (το κείμενο θα αντικατασταθεί).')) { go(3); return false; }
     await saveProfile();
     const cn = (settings.profile || {}).course; if (cn) { const courses = { ...(settings.courses || {}), [cn]: { pages: S.pages, slideCount: S.slideCount, minutes: S.minutes, wantWord: S.wantWord, wantPpt: S.wantPpt, wantPdf: S.wantPdf, wantGlossary: S.wantGlossary, instructions: S.instructions } }; await window.api.call('settings:set', { courses }); settings.courses = courses; }
     return true;
@@ -239,7 +342,7 @@ function stepResearch() {
   $('#notes').oninput = (e) => { S.notes = e.target.value; persist(); };
   view.querySelectorAll('[data-i]').forEach((c) => c.onchange = () => { S.sources[+c.dataset.i].use = c.checked; persist(); });
   $('#addS').onclick = () => { const t = $('#addT').value.trim(), u = $('#addU').value.trim(); if (!t && !u) return; S.sources.unshift({ kind: 'web', title: t || u, uri: u, use: true, rel: 'medium', relLabel: 'Δική σου πηγή' }); persist(); stepResearch(); };
-  $('#redo').onclick = () => doResearch($('#extra').value);
+  $('#redo').onclick = () => { if (S.notes && S.sources.length && !confirm('Έχεις ήδη έρευνα και πηγές για αυτή την εργασία. Να γίνει νέα αναζήτηση (θα προστεθούν ή θα αλλάξουν πηγές);')) return; doResearch($('#extra').value); };
   bar(true, 'Φτιάξε το περίγραμμα →', async () => {
     if (!S.notes.trim()) return showErr(new Error('Οι σημειώσεις είναι κενές.'));
     try { await outlineCore(); go(2); } catch (e) { showErr(e); }
@@ -455,7 +558,7 @@ function rulesPanel() {
 // Μικρό πτυσσόμενο σύμβολο πληροφοριών (ⓘ): πατάς και ανοίγει σύντομη εξήγηση
 const info = (t) => `<details class="info"><summary title="Τι κάνει αυτό;">ⓘ</summary><span>${t}</span></details>`;
 const paras = (t) => String(t || '').split(/\n\s*\n/).filter((x) => x.trim());
-const MODES = [['differ', 'Διαφοροποίησε'], ['simple', 'Πιο απλά'], ['short', 'Πιο σύντομα'], ['example', 'Με παράδειγμα'], ['formal', 'Πιο επίσημα']];
+const MODES = [['human', 'Πιο ανθρώπινα'], ['differ', 'Διαφοροποίησε'], ['simple', 'Πιο απλά'], ['short', 'Πιο σύντομα'], ['example', 'Με παράδειγμα'], ['formal', 'Πιο επίσημα']];
 // Χωρίζει έτοιμο κείμενο σε ενότητες από τις γραμμές που μοιάζουν με τίτλους
 function splitDoc(text) {
   const lines = String(text).split('\n'); const secs = []; let cur = null; let buf = [];
@@ -468,14 +571,14 @@ function splitDoc(text) {
   flush();
   return (secs.filter((s) => s.text).length ? secs.filter((s) => s.text) : [{ heading: 'Κείμενο', text: String(text).trim() }]).map((s) => ({ ...s, angle: 'auto' }));
 }
-async function differAll() {
-  if (!confirm('Θα ξαναγραφεί με διαφορετική διατύπωση όλο το κείμενο (το νόημα μένει ίδιο). Μπορείς να το αναιρέσεις με «Αναίρεση». Να συνεχίσω;')) return;
+async function differAll(mode = 'differ') {
+  if (!confirm(mode === 'human' ? 'Θα ξαναγραφεί όλο το κείμενο με πιο φυσικό και απλό ύφος (το νόημα και οι πηγές μένουν ίδια). Μπορείς να το αναιρέσεις με «Αναίρεση». Να συνεχίσω;' : 'Θα ξαναγραφεί με διαφορετική διατύπωση όλο το κείμενο (το νόημα μένει ίδιο). Μπορείς να το αναιρέσεις με «Αναίρεση». Να συνεχίσω;')) return;
   try {
     pushUndo(); const jobs = [];
     S.sections.forEach((s, i) => paras(s.text).forEach((pt, k) => { if (!pt.trim().startsWith('|') && !/^#{2,4}\s/.test(pt)) jobs.push([i, k]); }));
     const store = S.sections.map((s) => paras(s.text)); let done = 0;
     await parallel(jobs, PAR, async ([i, k]) => {
-      try { store[i][k] = await call('rewrite', { job: jobBase(), idx: i, text: store[i][k], mode: 'differ' }, `Διαφοροποιώ το κείμενο (${++done}/${jobs.length})…`); } catch { done++; }
+      try { store[i][k] = await call('rewrite', { job: jobBase(), idx: i, text: store[i][k], mode }, `${mode === 'human' ? 'Κάνω το κείμενο πιο φυσικό' : 'Διαφοροποιώ το κείμενο'} (${++done}/${jobs.length})…`); } catch { done++; }
     });
     S.sections.forEach((s, i) => { s.text = store[i].join('\n\n'); });
     S.slides = []; S.speech = null; persist(); stepText(true); status('Το κείμενο διαφοροποιήθηκε. Διάβασέ το και πάτα «Αναίρεση» αν κάτι δεν σου αρέσει.');
@@ -485,6 +588,8 @@ async function differAll() {
 // Οι προεπιλογές και οι γραμματοσειρές έρχονται από το lib/format.js (main) κατά την εκκίνηση
 let FMT_DEF = { font: 'Arial', size: 12, lineSpacing: 1.5, align: 'justify', marginTop: 2.5, marginBottom: 2.5, marginLeft: 3, marginRight: 2.5, spaceAfter: 8, indent: 0, blackHeadings: false, pageNumbers: true, headerTitle: true };
 let FMT_FONTS = ['Times New Roman', 'Arial', 'Calibri'];
+let FMT_PAL = { navy: { name: 'Μπλε ναυτικό', accent: '1F3A5F' } };
+let FMT_COV = { classic: { name: 'Κλασικό', desc: '' } };
 const getFmt = () => ({ ...FMT_DEF, ...(S.format || {}) });
 const wordCount = (t) => (String(t || '').replace(/\[\[ΕΛΕΓΧΟΣ:[^\]]*\]\]/g, ' ').replace(/\s?\[\d+(?:\s*[,;–-]\s*\d+)*\]/g, ' ').replace(/[*#|]/g, ' ').match(/[\p{L}\p{N}]+/gu) || []).length;
 const fmtNum = (n) => Number(n).toLocaleString('el-GR');
@@ -551,7 +656,7 @@ function formatPanel() {
     <div class="row">${col('Κενό μετά την παράγραφο (pt)', num('fSA', f.spaceAfter, 0, 24, 1))}${col('Εσοχή πρώτης γραμμής (εκ.)', num('fInd', f.indent, 0, 3, 0.25))}</div>
     <label class="chk"><input type="checkbox" id="fPN" ${f.pageNumbers ? 'checked' : ''}> Αρίθμηση σελίδων στο τέλος κάθε σελίδας</label>
     <label class="chk"><input type="checkbox" id="fHT" ${f.headerTitle ? 'checked' : ''}> Τίτλος της εργασίας στην κεφαλίδα</label>
-    <label class="chk"><input type="checkbox" id="fBH" ${f.blackHeadings ? 'checked' : ''}> Τίτλοι σε μαύρο χρώμα (αντί για μπλε)</label>
+    ${designCard()}
     <details style="margin-top:6px"><summary>Οδηγίες του εκπαιδευτή (άλλαξέ τες ή πρόσθεσε)</summary><textarea id="fIns" placeholder="π.χ. Πλήρης στοίχιση, 1.5 διάστιχο, Times New Roman, έκταση μέχρι 2.000 λέξεις">${esc(S.instructions)}</textarea></details>
     <div class="row" style="margin-top:8px;gap:8px"><button class="sec small" id="fRead" style="flex:0 0 auto">📖 Διάβασε τη μορφοποίηση από τις οδηγίες</button><button class="sec small" id="fReset" style="flex:0 0 auto">↺ Προεπιλογές</button></div>
   </details>`;
@@ -561,7 +666,8 @@ function bindFormat() {
   const nums = { fSize: 'size', fMT: 'marginTop', fMB: 'marginBottom', fML: 'marginLeft', fMR: 'marginRight', fSA: 'spaceAfter', fInd: 'indent' };
   Object.entries(nums).forEach(([id, k]) => { const el = $('#' + id); if (el) el.oninput = () => { const v = parseFloat(String(el.value).replace(',', '.')); if (Number.isFinite(v)) setF(k, v); }; });
   [['fFont', 'font', String], ['fLine', 'lineSpacing', Number], ['fAlign', 'align', String]].forEach(([id, k, cast]) => { const el = $('#' + id); if (el) el.onchange = () => setF(k, cast(el.value)); });
-  [['fPN', 'pageNumbers'], ['fHT', 'headerTitle'], ['fBH', 'blackHeadings']].forEach(([id, k]) => { const el = $('#' + id); if (el) el.onchange = () => setF(k, el.checked); });
+  bindDesign();
+  [['fPN', 'pageNumbers'], ['fHT', 'headerTitle']].forEach(([id, k]) => { const el = $('#' + id); if (el) el.onchange = () => setF(k, el.checked); });
   const ins = $('#fIns'); if (ins) ins.oninput = () => { S.instructions = ins.value; persist(); };
   $('#fRead').onclick = async () => {
     if (!String(S.instructions || '').trim()) return showErr(new Error('Δεν υπάρχουν οδηγίες εκπαιδευτή. Γράψε τις στο πεδίο «Οδηγίες του εκπαιδευτή» εδώ πάνω ή στο βήμα 1.'));
@@ -614,7 +720,7 @@ function stepText(keepScroll) {
   const marks = S.sections.reduce((n, s) => n + ((s.text || '').match(/\[\[ΕΛΕΓΧΟΣ/g) || []).length, 0);
   view.innerHTML = `<h1>Κείμενο</h1><p class="hint">Διάβασε κάθε παράγραφο και διόρθωσέ την όπως θες: γράψε μέσα της, κάνε λέξεις <b>έντονες</b> ή <i>πλάγιες</i>, μετακίνησέ τη, ή ζήτα να ξαναγραφτεί πιο απλά, πιο σύντομα, με παράδειγμα ή πιο επίσημα. Τα σημεία <b>[[ΕΛΕΓΧΟΣ: …]]</b> θέλουν δική σου επαλήθευση· στο Word βγαίνουν κίτρινα.</p>
    ${formatPanel()}
-   <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div>${info('Το κουμπί «Διαφοροποίησε» ξαναγράφει κάθε παράγραφο με άλλες λέξεις και άλλη σειρά, κρατώντας το ίδιο νόημα, ώστε να μη μοιάζει με το αρχικό κείμενο. Το «Αναίρεση» γυρίζει την τελευταία αλλαγή που έκανες στο κείμενο (μέχρι 30 φορές).')}<button class="sec small" id="differBtn" style="flex:0 0 auto">🔀 Διαφοροποίησε όλο το κείμενο</button><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
+   <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div>${info('Το «Κάνε όλο το κείμενο πιο ανθρώπινο» ξαναγράφει το κείμενο πιο φυσικά και απλά, χωρίς μηχανικές φράσεις και με ποικιλία στο ρυθμό· τα νοήματα και οι πηγές μένουν ίδια. Το κουμπί «Διαφοροποίησε» ξαναγράφει κάθε παράγραφο με άλλες λέξεις και άλλη σειρά, κρατώντας το ίδιο νόημα, ώστε να μη μοιάζει με το αρχικό κείμενο. Το «Αναίρεση» γυρίζει την τελευταία αλλαγή που έκανες στο κείμενο (μέχρι 30 φορές).')}<button class="sec small" id="humanBtn" style="flex:0 0 auto">🧑 Κάνε όλο το κείμενο πιο ανθρώπινο</button><button class="sec small" id="differBtn" style="flex:0 0 auto">🔀 Διαφοροποίησε όλο το κείμενο</button><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
    ${marks ? `<div class="warn">⚠ ${marks} σημεία περιμένουν έλεγχο.</div>` : ''}
    ${S.review ? reviewPanel() : ''}
    ${rulesPanel()}
@@ -627,7 +733,7 @@ function stepText(keepScroll) {
   const grow = (el) => { el.style.height = 'auto'; el.style.height = Math.max(60, el.scrollHeight + 4) + 'px'; };
   bindFormat();
   $('#undoBtn').onclick = undo;
-  $('#differBtn').onclick = differAll;
+  $('#differBtn').onclick = () => differAll('differ'); $('#humanBtn').onclick = () => differAll('human');
   view.querySelectorAll('[data-t]').forEach((el) => { grow(el); el.oninput = () => {
     grow(el); const i = +el.dataset.t; const ps = paras(S.sections[i].text); ps[+el.dataset.k] = el.value; S.sections[i].text = ps.join('\n\n'); S.slides = []; S.speech = null; persist(); updateCounter(); }; });
   view.querySelectorAll('[data-tool]').forEach((b) => b.onclick = () => {
@@ -852,7 +958,7 @@ async function buildFiles() {
     upd();
     window.api.call('notify', { title: 'Βοηθός Εργασιών', body: 'Τα αρχεία της εργασίας είναι έτοιμα.' });
     $('#openF').onclick = () => window.api.call('open:folder', { folder: r.folder });
-    $('#newJob').onclick = async () => { await window.api.call('draft:clear'); location.reload(); };
+    $('#newJob').onclick = async () => { await flush(); newWork(); render(); };
   } catch (e) { showErr(e); }
 }
 
@@ -918,29 +1024,50 @@ $('#btnHelp').onclick = () => {
 /* ---------- Εκκίνηση ---------- */
 (async () => {
   settings = (await window.api.call('settings:get')).data || settings;
-  try { const fd = (await window.api.call('format:defaults')).data; if (fd) { FMT_DEF = fd.defaults; FMT_FONTS = fd.fonts; } } catch {}
+  try { const fd = (await window.api.call('format:defaults')).data; if (fd) { FMT_DEF = fd.defaults; FMT_FONTS = fd.fonts; FMT_PAL = fd.palettes || FMT_PAL; FMT_COV = fd.covers || FMT_COV; } } catch {}
   document.body.style.zoom = settings.bigFont ? '1.2' : '1';
-  const draft = (await window.api.call('draft:load')).data;
-  if (draft && draft.topic) {
-    view.innerHTML = `<h1>Καλώς ήρθες πάλι</h1><div class="card"><p>Έχεις μια εργασία που δεν τελείωσε:<br><b>${esc(draft.title || draft.topic)}</b></p>
-      <button id="resume">Συνέχεια</button> <button class="sec" id="fresh">Νέα εργασία</button></div>`;
-    renderNav();
-    $('#resume').onclick = () => { S = { ...S, ...draft }; render(); };
-    $('#fresh').onclick = async () => { await window.api.call('draft:clear'); startScreen(); };
-  } else { startScreen(); }
+  startScreen();
 })();
 async function startScreen() {
-  const list = (await window.api.call('projects:list')).data || [];
-  if (list.length) {
-    view.innerHTML = `<h1>Καλώς ήρθες</h1><button id="newP">+ Νέα εργασία</button><h2>Προηγούμενες εργασίες (για αλλαγές)</h2>
-      ${list.map((p, i) => `<div class="card"><b>${esc(p.name)}</b><br><small>${esc(p.course)} · τελευταία αλλαγή ${new Date(p.mtime).toLocaleDateString('el-GR')}</small><br><button class="sec small" data-o="${i}" style="margin-top:6px">Συνέχεια / επεξεργασία</button> <button class="sec small" data-f="${i}">Φάκελος</button></div>`).join('')}`;
-    renderNav();
-    $('#newP').onclick = () => { render(); };
-    view.querySelectorAll('[data-o]').forEach((b) => b.onclick = async () => { try { const st = (await window.api.call('projects:load', list[+b.dataset.o])); if (!st.ok) throw new Error(st.error); S = { ...S, ...st.data, step: 3 }; render(); } catch (e) { showErr(e); } });
-    view.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => window.api.call('open:folder', { folder: list[+b.dataset.f].folder }));
-  } else render();
+  const list = (await window.api.call('works:list')).data || [];
+  const old = (await window.api.call('projects:list')).data || [];
+  if (list.length || old.length) await showLibrary(); else { newWork(); render(); }
   if (!settings.hasKey) openSettings('Για να ξεκινήσεις, βάλε το κλειδί Gemini.');
 }
+
+/* ---------- Οι εργασίες μου ---------- */
+const workStatus = (m) => (m.built ? '<span class="tag ok">✅ Αρχεία έτοιμα</span>' : `<span class="tag">Βήμα ${m.step + 1} από ${STEPS.length} · ${STEPS[m.step] || ''}</span>`);
+async function showLibrary() {
+  await flush();
+  document.body.classList.add('lib');
+  const list = (await window.api.call('works:list')).data || [];
+  const old = (await window.api.call('projects:list')).data || [];
+  const titleOf = (id) => { const m = list.find((x) => x.id === id); return m ? m.title : ''; };
+  const card = (m) => `<div class="card work" data-w="${m.id}"><div class="info1"><div class="ttl" data-t="${m.id}">${esc(m.title)}</div>
+      <div class="sub">${m.course ? esc(m.course) + ' · ' : ''}τελευταία αλλαγή ${new Date(m.updatedAt).toLocaleString('el-GR', { dateStyle: 'short', timeStyle: 'short' })}</div>
+      <div class="mini">${STEPS.map((_, i) => `<i class="${m.built || i <= m.step ? 'd' : ''}"></i>`).join('')}</div>
+      <div style="margin-top:6px">${workStatus(m)}${m.words ? `<span class="tag">${m.words.toLocaleString('el-GR')} λέξεις</span>` : ''}${m.sources ? `<span class="tag">${m.sources} πηγές</span>` : ''}${m.basedOn && titleOf(m.basedOn) ? `<span class="tag">βελτίωση της «${esc(titleOf(m.basedOn))}»</span>` : ''}</div></div>
+      <div class="acts"><button data-o="${m.id}">Άνοιγμα</button><button class="sec small" data-d="${m.id}" title="Φτιάχνει αντίγραφο για να το βελτιώσεις, χωρίς να πειράξεις την αρχική">Αντίγραφο για βελτίωση</button><button class="sec small" data-r="${m.id}">Μετονομασία</button><button class="ghost" data-x="${m.id}" title="Διαγραφή">Διαγραφή</button></div></div>`;
+  view.innerHTML = `<h1>Οι εργασίες μου</h1><p class="hint">Κάθε εργασία έχει δικό της χώρο: θέμα, έρευνα, κείμενο και φωτογραφίες. Άνοιξε μια εργασία για να συνεχίσεις από εκεί που έμεινες. Για να βελτιώσεις μια έτοιμη εργασία χωρίς να την χαλάσεις, φτιάξε «Αντίγραφο για βελτίωση».</p>
+    <div class="row" style="align-items:center;gap:10px"><button id="newW" style="flex:0 0 auto">＋ Νέα εργασία</button>${list.length > 4 ? '<input type="text" id="wq" placeholder="Αναζήτηση εργασίας…" style="max-width:320px">' : ''}</div>
+    <div id="wl">${list.length ? list.map(card).join('') : '<p class="hint">Δεν έχεις ακόμα εργασίες. Πάτα «Νέα εργασία».</p>'}</div>
+    ${old.length ? `<details style="margin-top:14px"><summary>Παλιότερες εργασίες που έχουν γίνει αρχεία (${old.length})</summary>${old.map((p, i) => `<div class="card"><b>${esc(p.name)}</b><br><small>${esc(p.course)} · τελευταία αλλαγή ${new Date(p.mtime).toLocaleDateString('el-GR')}</small><br><button class="sec small" data-po="${i}" style="margin-top:6px">Συνέχεια / επεξεργασία</button> <button class="sec small" data-pf="${i}">Άνοιγμα φακέλου</button></div>`).join('')}</details>` : ''}`;
+  $('#newW').onclick = () => { newWork(); render(); };
+  const q = $('#wq'); if (q) q.oninput = () => { const t = q.value.toLowerCase(); view.querySelectorAll('[data-w]').forEach((c) => { c.style.display = c.textContent.toLowerCase().includes(t) ? '' : 'none'; }); };
+  view.querySelectorAll('[data-o]').forEach((b) => b.onclick = async () => { try { await openWork(b.dataset.o); } catch (e) { showErr(e); } });
+  view.querySelectorAll('[data-d]').forEach((b) => b.onclick = async () => { try { const r = await window.api.call('works:duplicate', { id: b.dataset.d }); if (!r.ok) throw new Error(r.error); await openWork(r.data, 3); status('Φτιάχτηκε αντίγραφο για βελτίωση. Η αρχική εργασία έμεινε όπως ήταν.'); } catch (e) { showErr(e); } });
+  view.querySelectorAll('[data-x]').forEach((b) => b.onclick = async () => { const m = list.find((x) => x.id === b.dataset.x); if (!confirm(`Να διαγραφεί οριστικά η εργασία «${m ? m.title : ''}»; Δεν γίνεται επαναφορά (τα αρχεία Word/PowerPoint που έχεις φτιάξει μένουν στον φάκελό τους).`)) return; await window.api.call('works:delete', b.dataset.x); if (S.workId === b.dataset.x) newWork(); showLibrary(); });
+  view.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => {
+    const id = b.dataset.r, t = view.querySelector(`[data-t="${id}"]`), m = list.find((x) => x.id === id);
+    t.innerHTML = `<input type="text" id="rnI" value="${esc(m.title)}" style="max-width:380px"> <button class="small" id="rnOk">Αποθήκευση</button>`;
+    $('#rnI').focus();
+    const save = async () => { await window.api.call('works:rename', { id, title: $('#rnI').value }); if (S.workId === id) S.title = $('#rnI').value.trim() || S.title; showLibrary(); };
+    $('#rnOk').onclick = save; $('#rnI').onkeydown = (e) => { if (e.key === 'Enter') save(); };
+  });
+  view.querySelectorAll('[data-po]').forEach((b) => b.onclick = async () => { try { const st = await window.api.call('projects:load', old[+b.dataset.po]); if (!st.ok) throw new Error(st.error); newWork(); S = { ...S, ...st.data, step: 3, workId: S.workId }; await flush(); render(); } catch (e) { showErr(e); } });
+  view.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => window.api.call('open:folder', { folder: old[+b.dataset.pf].folder }));
+}
+$('#btnWorks').onclick = () => { if (busy) return status('Περίμενε να τελειώσει η τρέχουσα λειτουργία.'); showLibrary(); };
 
 // Κουμπί ενημέρωσης
 $('#btnUpdate').onclick = async () => {

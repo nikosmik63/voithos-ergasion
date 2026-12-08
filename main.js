@@ -13,6 +13,7 @@ const { buildSpeech } = require('./lib/speechBuilder');
 const { safeName, collectChecks, processCitations } = require('./lib/common');
 const { localChecks, cleanText } = require('./lib/checks');
 const { DEFAULT_FORMAT, FONTS } = require('./lib/format');
+const { PALETTES, COVERS } = require('./lib/theme');
 
 let win;
 const userFile = (n) => path.join(app.getPath('userData'), n);
@@ -146,7 +147,7 @@ ipcMain.handle('nextSuggestions', wrap((job) => pipeline.nextSuggestions(loadSet
 ipcMain.handle('rewrite', wrap((p) => pipeline.rewrite(loadSettings(), p.job, p.idx, p.text, p.mode, progress)));
 ipcMain.handle('speech', wrap((job) => pipeline.speech(loadSettings(), job, progress)));
 ipcMain.handle('coverage', wrap((job) => pipeline.coverage(loadSettings(), job, progress)));
-ipcMain.handle('format:defaults', wrap(() => ({ defaults: DEFAULT_FORMAT, fonts: FONTS })));
+ipcMain.handle('format:defaults', wrap(() => ({ defaults: DEFAULT_FORMAT, fonts: FONTS, palettes: PALETTES, covers: COVERS })));
 ipcMain.handle('format:fromInstructions', wrap((job) => pipeline.formatFromInstructions(loadSettings(), job, progress)));
 ipcMain.handle('fixSection', wrap((p) => pipeline.fixSection(loadSettings(), p.job, p.idx, p.fixes, progress)));
 ipcMain.handle('slides', wrap((job) => pipeline.slides(loadSettings(), job, progress)));
@@ -175,6 +176,35 @@ ipcMain.handle('diagram', wrap(async (p) => {
     title: 'Σχεδιάγραμμα', author: 'Βοηθός Εργασιών (δημιουργία συγγραφέα)', license: 'Δική σου εργασία' };
 }));
 
+// Βιβλιοθήκη εργασιών: κάθε εργασία αποθηκεύεται χωριστά (userData/works/<id>.json)
+const worksDir = () => { const d = userFile('works'); fs.mkdirSync(d, { recursive: true }); return d; };
+const workFile = (id) => path.join(worksDir(), String(id).replace(/[^\w-]/g, '') + '.json');
+function workMeta(id, st) {
+  const secs = (st && st.sections) || [];
+  return { id, title: (st && (st.title || st.topic)) || 'Εργασία χωρίς τίτλο', topic: (st && st.topic) || '', course: (st && st.course) || '', step: (st && st.step) || 0, maxStep: (st && st.maxStep) || 0,
+    words: pipeline.countWords(secs), sections: secs.length, sources: ((st && st.sources) || []).filter((s) => s.use).length, built: !!(st && st.result), basedOn: (st && st.basedOn) || '', updatedAt: Date.now() };
+}
+function migrateDraft() {
+  try {
+    const f = userFile('draft.json'); if (!fs.existsSync(f)) return;
+    const st = JSON.parse(fs.readFileSync(f, 'utf8')); fs.unlinkSync(f);
+    if (st && (st.topic || st.title)) { const id = 'w' + Date.now().toString(36); st.workId = id; fs.writeFileSync(workFile(id), JSON.stringify({ meta: workMeta(id, st), state: st })); }
+  } catch {}
+}
+ipcMain.handle('works:list', wrap(() => {
+  migrateDraft();
+  return fs.readdirSync(worksDir()).filter((f) => f.endsWith('.json')).map((f) => { try { return JSON.parse(fs.readFileSync(path.join(worksDir(), f), 'utf8')).meta; } catch { return null; } }).filter(Boolean).sort((a, b) => b.updatedAt - a.updatedAt);
+}));
+ipcMain.handle('works:save', wrap((p) => { if (!p || !p.id) return null; const meta = workMeta(p.id, p.state); fs.writeFileSync(workFile(p.id), JSON.stringify({ meta, state: p.state })); return meta; }));
+ipcMain.handle('works:load', wrap((id) => JSON.parse(fs.readFileSync(workFile(id), 'utf8')).state));
+ipcMain.handle('works:rename', wrap((p) => { const f = JSON.parse(fs.readFileSync(workFile(p.id), 'utf8')); f.state.title = String(p.title || '').trim().slice(0, 150) || f.state.title; f.meta = { ...workMeta(p.id, f.state), updatedAt: f.meta.updatedAt }; fs.writeFileSync(workFile(p.id), JSON.stringify(f)); return true; }));
+ipcMain.handle('works:delete', wrap((id) => { try { fs.unlinkSync(workFile(id)); } catch {} return true; }));
+ipcMain.handle('works:duplicate', wrap((p) => {
+  const st = JSON.parse(fs.readFileSync(workFile(p.id), 'utf8')).state; const id = 'w' + Date.now().toString(36);
+  st.workId = id; st.basedOn = p.id; st.title = p.title || ((st.title || st.topic) + ' (βελτίωση)'); st.result = null; st.step = 3; st.maxStep = Math.max(st.maxStep || 0, 3);
+  fs.writeFileSync(workFile(id), JSON.stringify({ meta: workMeta(id, st), state: st })); return id;
+}));
+ipcMain.handle('brief:extract', wrap((job) => pipeline.parseBrief(loadSettings(), job, progress)));
 ipcMain.handle('draft:save', wrap((p) => { fs.writeFileSync(userFile('draft.json'), JSON.stringify(p)); return true; }));
 ipcMain.handle('draft:load', wrap(() => { try { return JSON.parse(fs.readFileSync(userFile('draft.json'), 'utf8')); } catch { return null; } }));
 ipcMain.handle('draft:clear', wrap(() => { try { fs.unlinkSync(userFile('draft.json')); } catch {} return true; }));

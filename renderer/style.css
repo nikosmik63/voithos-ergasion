@@ -86,3 +86,27 @@ body:not(.busy) #status::before{content:"✓ ";color:var(--ok);font-weight:700}
 #stageInfo b{color:var(--ink);font-size:14.5px}
 #stageInfo span{flex:1;min-width:160px}
 #stageInfo em{font-style:normal;color:var(--acc2)}
+
+/* Τρέχουσα εργασία και βιβλιοθήκη εργασιών */
+body.lib #stage{display:none}
+#stageWork{display:flex;gap:10px;align-items:baseline;margin-bottom:6px;font-size:14px;min-width:0}
+#stageWork b{font-family:Georgia,serif;font-size:16px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:70%}
+#stageWork span{color:var(--mute);white-space:nowrap}
+.work{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.work .info1{flex:1;min-width:240px}
+.work .ttl{font-family:Georgia,serif;font-size:18px;color:var(--ink)}
+.work .sub{color:var(--mute);font-size:13.5px;margin-top:2px}
+.work .mini{display:flex;gap:3px;margin:8px 0 2px;max-width:260px}
+.work .mini i{flex:1;height:4px;border-radius:2px;background:var(--soft);border:1px solid var(--bd)}
+.work .mini i.d{background:var(--acc);border-color:var(--acc)}
+.work .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tag{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--soft);font-size:12.5px;color:var(--ink);margin-right:6px}
+.tag.ok{background:#e3efe7;color:#2f5d46}
+.dsg{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}
+.dsg .cv{width:104px;cursor:pointer;border:2px solid var(--bd);border-radius:12px;padding:6px;background:var(--panel);text-align:center;font-size:12.5px}
+.dsg .cv.sel{border-color:var(--acc);background:#fbf1ec}
+.dsg .pg{height:96px;background:#fff;border:1px solid var(--bd);border-radius:4px;margin-bottom:5px;position:relative;overflow:hidden}
+.dsg .pal{display:flex;gap:8px;flex-wrap:wrap}
+.dsg .sw{width:34px;height:34px;border-radius:50%;border:3px solid var(--panel);box-shadow:0 0 0 1px var(--bd);cursor:pointer}
+.dsg .sw.sel{box-shadow:0 0 0 3px var(--acc)}
+.sim{background:#fff6dd;border:1px solid #e3cf8f;border-radius:12px;padding:10px 14px;margin:8px 0}
