@@ -288,7 +288,7 @@ function stepTopic() {
     if (!(await window.api.call('logo:get')).data) { showErr(new Error('Διάλεξε πρώτα το λογότυπο της σχολής.')); return false; }
     if (!S.topic.trim()) { showErr(new Error('Γράψε πρώτα το θέμα.')); return false; }
     if (!$('#pSchool').value.trim()) { showErr(new Error('Γράψε το όνομα της ΣΑΕΚ στα στοιχεία σου, για να μπει στο εξώφυλλο και στην παρουσίαση.')); return false; }
-    if (!settings.hasKey) { openSettings('Πρώτα βάλε το κλειδί Gemini.'); return false; }
+    if (!settings.hasKey) { openWelcome(); return false; }
     if (!S.wantWord && !S.wantPpt) { showErr(new Error('Διάλεξε Word ή PowerPoint.')); return false; }
     if (S.simAck !== S.topic && (await similarWorks()).length && !confirm('Έχεις ήδη εργασία με παρόμοιο θέμα (δες την προειδοποίηση κάτω από το θέμα). Θες να ξεκινήσεις νέα παρόλα αυτά;')) { drawSim(); return false; }
     if (S.sections.some((s) => s.text) && confirm('Αυτή η εργασία έχει ήδη κείμενο. Πάτα OK για να συνεχίσεις από εκεί που έμεινες (προτείνεται), ή Άκυρο για να ξεκινήσει από την αρχή (το κείμενο θα αντικατασταθεί).')) { go(3); return false; }
@@ -1007,6 +1007,60 @@ async function openSettings(msg) {
   };
 }
 $('#btnSettings').onclick = () => openSettings();
+
+/* ---------- Οδηγός ξεκινήματος ---------- */
+const KEY_URL = 'https://aistudio.google.com/apikey';
+async function openWelcome() {
+  settings = (await window.api.call('settings:get')).data || settings;
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9';
+  const done = settings.hasKey;
+  d.innerHTML = `<div class="card" style="width:680px;max-height:92vh;overflow:auto;margin:0">
+    <h1>Καλώς ήρθες στον Βοηθό Εργασιών</h1>
+    <p>Σε βοηθάει να φτιάξεις μια εργασία σχολής από την αρχή ως το τέλος: ψάχνει πηγές, γράφει πρόχειρο κείμενο με παραπομπές, το ελέγχει και σου δίνει έτοιμα αρχεία <b>Word</b> και <b>PowerPoint</b>. Εσύ διαβάζεις, διορθώνεις και το κάνεις δικό σου.</p>
+    <details open><summary><b>Τι κάνει</b></summary><ul class="hint">
+      <li>Βρίσκει πηγές (επιστημονικά άρθρα, επίσημοι φορείς) και τις αξιολογεί.</li>
+      <li>Φτιάχνει περίγραμμα και κείμενο με βάση τις οδηγίες του καθηγητή. Μπορείς να φορτώσεις το έγγραφό του.</li>
+      <li>Ελέγχει ορθογραφία, ύφος, μήκος και κάλυψη των οδηγιών, και κάνει στοχευμένες διορθώσεις.</li>
+      <li>Βάζει φωτογραφίες (ελεύθερες, δικές σου από τον υπολογιστή) και σχεδιαγράμματα.</li>
+      <li>Κρατάει κάθε εργασία χωριστά στο «📚 Οι εργασίες μου».</li></ul></details>
+    <h2 style="margin-top:14px">Βήμα 1: Πάρε το δωρεάν κλειδί (1 λεπτό)</h2>
+    <p class="hint">Το κλειδί είναι ένας κωδικός που επιτρέπει στην εφαρμογή να χρησιμοποιεί την τεχνητή νοημοσύνη της Google. Είναι δωρεάν και δεν θέλει κάρτα.</p>
+    <ol>
+      <li>Πάτα το κουμπί: <button id="wOpen" style="margin-left:6px">🔑 Άνοιξε τη σελίδα του κλειδιού</button><br><small class="hint">ή αντίγραψε: <a href="${KEY_URL}" target="_blank">${KEY_URL}</a></small></li>
+      <li>Συνδέσου με τον λογαριασμό σου Google (Gmail).</li>
+      <li>Πάτα <b>«Create API key»</b> (Δημιουργία κλειδιού). Αν σου ζητήσει έργο, διάλεξε «Create API key in new project».</li>
+      <li>Θα εμφανιστεί ένας μακρύς κωδικός που ξεκινά με <b>AIza</b>. Πάτα το εικονίδιο αντιγραφής δίπλα του.</li>
+      <li>Γύρισε εδώ και επικόλλησέ τον στο πεδίο παρακάτω (δεξί κλικ → Επικόλληση, ή Ctrl+V).</li></ol>
+    <div class="row"><input type="password" id="wKey" placeholder="AIza… (επικόλλησε εδώ)" value="${done ? esc(settings.apiKey) : ''}"><button id="wSave" style="flex:0 0 auto">Αποθήκευση και δοκιμή</button></div>
+    <div id="wRes" class="hint" style="margin-top:4px">${done ? '✅ Υπάρχει ήδη κλειδί.' : ''}</div>
+    <p class="hint">🔒 Το κλειδί μένει μόνο στον δικό σου υπολογιστή. Μην το στέλνεις σε κανέναν. Αν το δωρεάν όριο της ημέρας εξαντληθεί, περίμενε λίγο ή δοκίμασε αύριο.</p>
+    <h2 style="margin-top:14px">Βήμα 2: Πώς δουλεύεις</h2>
+    <ol class="hint">
+      <li><b>Θέμα και οδηγίες:</b> γράψε το θέμα και ό,τι είπε ο καθηγητής, ή πάτα «Φόρτωσε το έγγραφο του καθηγητή».</li>
+      <li><b>Μορφή:</b> διάλεξε εξώφυλλο και χρώματα Word, και το λογότυπο της σχολής σου (μία φορά).</li>
+      <li><b>⚡ Αυτόματα:</b> κάνει όλα τα στάδια μόνο του. Εσύ περιμένεις (η μπάρα πάνω δείχνει ότι δουλεύει).</li>
+      <li><b>Διάβασε και διόρθωσε</b> το κείμενο. Επαλήθευσε ό,τι έχει σήμανση «ΕΛΕΓΧΟΣ».</li>
+      <li><b>Φτιάξε τα αρχεία:</b> Word και PowerPoint βγαίνουν στον φάκελο «Έγγραφα → Εργασίες ΣΑΕΚ».</li></ol>
+    <p class="hint">Μπορείς να ξαναδείς αυτόν τον οδηγό όποτε θες από το κουμπί «Οδηγός» πάνω δεξιά.</p>
+    <div style="text-align:right;margin-top:12px"><button id="wClose">${done ? 'Κλείσιμο' : 'Συνέχεια χωρίς κλειδί (αργότερα)'}</button></div></div>`;
+  document.body.appendChild(d);
+  d.querySelector('#wOpen').onclick = () => window.open(KEY_URL, '_blank');
+  d.querySelector('#wClose').onclick = () => d.remove();
+  d.querySelector('#wSave').onclick = async () => {
+    const k = d.querySelector('#wKey').value.trim(), res = d.querySelector('#wRes');
+    if (!k) { res.textContent = 'Επικόλλησε πρώτα το κλειδί.'; return; }
+    if (!/^•/.test(k) && !/^AIza[\w-]{20,}$/.test(k)) { res.textContent = '⚠ Αυτό δεν μοιάζει με κλειδί. Πρέπει να ξεκινά με AIza και να μην έχει κενά. Αντίγραψέ το ξανά ολόκληρο.'; return; }
+    try {
+      await window.api.call('settings:set', { apiKey: k });
+      const r = await call('gemini:test', { apiKey: k }, 'Δοκιμή κλειδιού…');
+      settings = (await window.api.call('settings:get')).data;
+      res.textContent = '✅ Λειτουργεί (' + r + '). Είσαι έτοιμος!';
+      d.querySelector('#wClose').textContent = 'Ξεκινάμε!';
+    } catch (e) { res.textContent = '❌ Το κλειδί δεν δούλεψε: ' + (e.message || e) + ' Έλεγξε ότι το αντέγραψες ολόκληρο.'; }
+  };
+}
+$('#btnGuide').onclick = () => openWelcome();
 const HELP = [
   'Γράψε το θέμα και ό,τι σου είπε ο εκπαιδευτής. Διάλεξε λογότυπο σχολής μία φορά· θα το θυμάται. Το «⚡ Αυτόματα» κάνει όλα τα στάδια και σε φέρνει στο κείμενο για διάβασμα. Το «Βήμα-βήμα» σε αφήνει να εγκρίνεις κάθε στάδιο.',
   'Εδώ βλέπεις τις πηγές που βρέθηκαν. 🎓 = επιστημονικό άρθρο, 🏛 = επίσημος φορέας, ⚠ = χαμηλή αξιοπιστία. Βγάλε το τικ από όσες δεν θέλεις. Μπορείς να προσθέσεις δικές σου πηγές.',
@@ -1033,7 +1087,7 @@ async function startScreen() {
   const list = (await window.api.call('works:list')).data || [];
   const old = (await window.api.call('projects:list')).data || [];
   if (list.length || old.length) await showLibrary(); else { newWork(); render(); }
-  if (!settings.hasKey) openSettings('Για να ξεκινήσεις, βάλε το κλειδί Gemini.');
+  if (!settings.hasKey) openWelcome();
 }
 
 /* ---------- Οι εργασίες μου ---------- */
