@@ -95,7 +95,15 @@ function showErr(e) {
 let saveT;
 function persist() { clearTimeout(saveT); saveT = setTimeout(() => window.api.call('draft:save', S), 400); }
 
+const STEP_DESC = ['Γράφεις το θέμα και τις οδηγίες', 'Συγκεντρώνονται πηγές και υλικό', 'Διαλέγεις τις ενότητες της εργασίας', 'Διαβάζεις, διορθώνεις και μορφοποιείς το κείμενο', 'Διαλέγεις φωτογραφίες και σχεδιαγράμματα', 'Φτιάχνονται τα αρχεία Word και PowerPoint'];
+function renderStage() {
+  const el = $('#segs'); if (!el) return;
+  el.innerHTML = STEPS.map((t, i) => `<i class="${i < S.step ? 'd' : i === S.step ? 'c' : ''}" title="${i + 1}. ${t}"></i>`).join('');
+  const nx = STEPS[S.step + 1];
+  $('#stageInfo').innerHTML = `<b>Βήμα ${S.step + 1} από ${STEPS.length} · ${STEPS[S.step]}</b><span>${STEP_DESC[S.step] || ''}</span>${nx ? `<em>Επόμενο: ${nx}</em>` : '<em>Τελευταίο βήμα</em>'}`;
+}
 function renderNav() {
+  renderStage();
   const mx = Math.max(S.maxStep || 0, S.step);
   $('#steps').innerHTML = STEPS.map((t, i) => `<span class="s ${i === S.step ? 'on' : i < S.step ? 'done' : ''}" ${i <= mx && i !== S.step ? `data-go="${i}" style="cursor:pointer"` : ''}>${i + 1}. ${t}</span>`).join('');
   $('#steps').querySelectorAll('[data-go]').forEach((el) => el.onclick = () => { if (!busy) go(+el.dataset.go); });
