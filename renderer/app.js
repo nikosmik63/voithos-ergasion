@@ -195,7 +195,7 @@ async function saveProfile() {
 /* ---------- Βήμα 2: Έρευνα ---------- */
 function jobBase() {
   return { topic: S.topic, instructions: S.instructions, myNotes: S.myNotes, pages: S.pages, slideCount: S.slideCount, minutes: S.minutes,
-    profile: settings.profile || {}, courseNotes: S.courseNotes, notes: S.notes, sources: S.sources, title: S.title, sections: S.sections, format: getFmt() };
+    profile: settings.profile || {}, courseNotes: S.courseNotes, notes: S.notes, sources: S.sources, title: S.title, sections: S.sections, format: getFmt(), limits: S.limits || {} };
 }
 async function doResearch(extra) {
   view.innerHTML = '<h1>Ψάχνω πηγές…</h1><p class="hint">Ψάχνω σε επιστημονικές βάσεις (OpenAlex, PubMed) και στο ίντερνετ, και ελέγχω ποιες πηγές είναι αξιόπιστες. Παίρνει περίπου ένα με δύο λεπτά.</p>';
@@ -316,6 +316,7 @@ let inAuto = false;
 async function polish() {
   const MAX = 8; let prev = Infinity, stall = 0, rounds = 0;
   for (let round = 0; round <= MAX; round++) {
+    try { const c = await call('cleanup', S.sections.map((s) => ({ text: s.text }))); if (c && c.changes) { S.sections.forEach((s, i) => { if (c.texts[i] !== undefined) s.text = c.texts[i]; }); persist(); } } catch {}
     try {
       const r = await call('review', jobBase(), `Αυτόματος έλεγχος όλου του κειμένου (κύκλος ${round + 1})…`);
       S.review = r.map((x) => ({ ...x, on: x.category !== 'ΕΛΕΓΧΟΣ' })); persist();
@@ -373,12 +374,38 @@ async function secondOpinion() {
     status(extra.length ? `Η δεύτερη γνώμη βρήκε ${extra.length} νέες παρατηρήσεις.` : 'Η δεύτερη γνώμη δεν βρήκε κάτι επιπλέον.');
   } catch (e) { showErr(e); }
 }
+const SEV = { high: ['🔴', 'σοβαρό'], med: ['🟠', 'μέτριο'], low: ['⚪', 'μικρό'] };
 function reviewPanel() {
   const r = S.review;
   if (!r.length) return '<div class="card"><b>✅ Έλεγχος ποιότητας:</b> δεν βρέθηκαν σημαντικά προβλήματα. Διάβασε πάντως το κείμενο.<br><button class="sec small" id="reRev" style="margin-top:8px">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2" style="margin-top:8px">🔎 Δεύτερη γνώμη</button></div>';
-  return `<div class="card"><b>🔍 Έλεγχος ποιότητας: ${r.length} παρατηρήσεις</b><p class="hint">Τσέκαρε όσες θες να διορθωθούν αυτόματα. Οι «ΕΛΕΓΧΟΣ» τις επαληθεύεις εσύ.</p>
-    ${r.map((x, i) => `<label class="chk" style="align-items:flex-start"><input type="checkbox" data-r="${i}" ${x.on ? 'checked' : ''}><span><b>${esc(x.category)}</b> · ενότητα ${x.sectionIndex + 1}${x.quote ? ` · «${esc(x.quote)}»` : ''}<br><small>${esc(x.problem)} <i>→ ${esc(x.fix)}</i></small></span></label>`).join('')}
-    <button id="fixSel" class="ok small" style="margin-top:8px">Διόρθωσε αυτόματα όλα (μέχρι να μην βρίσκονται νέα)</button> <button class="sec small" id="reRev">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2">🔎 Δεύτερη γνώμη</button></div>`;
+  const counts = {}; r.forEach((x) => { counts[x.category] = (counts[x.category] || 0) + 1; });
+  const fl = S.revFilter && counts[S.revFilter] ? S.revFilter : null;
+  const chip = (id, label, n) => `<button class="${(fl || '') === id ? 'ok' : 'sec'} small" data-fl="${esc(id)}" style="flex:0 0 auto">${esc(label)} (${n})</button>`;
+  const shown = r.map((x, i) => [x, i]).filter(([x]) => !fl || x.category === fl);
+  return `<div class="card"><b>🔍 Έλεγχος ποιότητας: ${r.length} παρατηρήσεις</b><p class="hint">Ταξινομημένες από τις πιο σοβαρές. Φιλτράρισε ανά κατηγορία, τσέκαρε όσες θες και πάτα «Διόρθωσε αυτόματα», ή διόρθωσε μία-μία. Οι διορθώσεις αφορούν μόνο την παράγραφο με το πρόβλημα. Οι «ΕΛΕΓΧΟΣ» τις επαληθεύεις εσύ.</p>
+    <div class="row" style="gap:6px;margin:6px 0">${chip('', 'Όλες', r.length)}${Object.keys(counts).sort((a, b) => counts[b] - counts[a]).map((c) => chip(c, c, counts[c])).join('')}</div>
+    <div class="row" style="gap:8px;margin-bottom:4px"><button class="sec small" data-sel="1" style="flex:0 0 auto">Επιλογή εμφανιζόμενων</button><button class="sec small" data-sel="0" style="flex:0 0 auto">Καμία</button></div>
+    ${shown.map(([x, i]) => { const sv = SEV[x.severity] || SEV.med; return `<div class="row" style="align-items:flex-start;gap:6px;margin:4px 0"><label class="chk" style="align-items:flex-start;flex:1"><input type="checkbox" data-r="${i}" ${x.on ? 'checked' : ''}><span>${sv[0]} <b>${esc(x.category)}</b> · ενότητα ${x.sectionIndex + 1}${x.quote ? ` · «${esc(x.quote)}»` : ''}<br><small>${esc(x.problem)} <i>→ ${esc(x.fix)}</i></small></span></label>${x.category === 'ΕΛΕΓΧΟΣ' ? '' : `<button class="sec small" data-fx="${i}" style="flex:0 0 auto" title="Διόρθωσε μόνο αυτό το σημείο">Διόρθωσε</button>`}</div>`; }).join('')}
+    <button id="fixSel" class="ok small" style="margin-top:8px">Διόρθωσε αυτόματα όλα τα επιλεγμένα (μέχρι να μην βρίσκονται νέα)</button> <button class="sec small" id="reRev">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2">🔎 Δεύτερη γνώμη</button></div>`;
+}
+// Λίστα ελέγχου με βάση τους γενικούς κανόνες εργασίας
+function rulesPanel() {
+  const secs = S.sections.filter((s) => s.text); if (!secs.length) return '';
+  const h = secs.map((s) => String(s.heading).toLowerCase()); const all = secs.map((s) => s.text).join('\n\n');
+  const used = (S.sources || []).filter((x) => x.use).length; const lim = S.limits || {}; const w = secs.reduce((n, s) => n + wordCount(s.text), 0);
+  const cits = [...all.matchAll(/\[(\d+)/g)].map((m) => +m[1]); const f = getFmt();
+  const item = (ok, t, d) => `<div style="margin:3px 0">${ok === null ? '➖' : ok ? '✅' : '❌'} <b>${t}</b>${d ? ` <small style="color:#667">${d}</small>` : ''}</div>`;
+  const hi = (S.review || []).filter((x) => x.severity === 'high').length;
+  return `<details class="card"><summary>📋 Λίστα ελέγχου γενικών κανόνων εργασίας</summary>
+    ${item(h.some((x) => /εισαγωγ/.test(x)), 'Εισαγωγή')}${item(h.some((x) => /συμπερασμ|επίλογ/.test(x)), 'Συμπεράσματα')}
+    ${item(used ? true : null, 'Βιβλιογραφία', used ? used + ' πηγές' : 'δεν υπάρχουν πηγές')}
+    ${item(used ? cits.length > 0 && cits.every((n) => n >= 1 && n <= used) : null, 'Παραπομπές μέσα στο κείμενο', used ? 'όλες δείχνουν σε υπαρκτή πηγή' : '')}
+    ${item(lim.maxWords || lim.minWords ? (!lim.maxWords || w <= lim.maxWords) && (!lim.minWords || w >= lim.minWords) : null, 'Έκταση', `${fmtNum(w)} λέξεις`)}
+    ${item(!/\[\[ΕΛΕΓΧΟΣ/.test(all), 'Δεν μένουν σημεία για επαλήθευση')}
+    ${item(S.review ? hi === 0 : null, 'Χωρίς σοβαρά προβλήματα ποιότητας', S.review ? '' : 'τρέξε τον έλεγχο')}
+    ${item(S.coverage ? S.coverage.every((c) => c.status === 'ok') : null, 'Καλύπτονται οι οδηγίες του εκπαιδευτή')}
+    ${item(true, 'Μορφοποίηση', `${esc(f.font)} ${f.size}pt, διάστιχο ${String(f.lineSpacing).replace('.', ',')}, ${f.pageNumbers ? 'με' : 'χωρίς'} αρίθμηση σελίδων`)}
+    <p class="hint">Οι κανόνες εφαρμόζονται και στη συγγραφή και στον έλεγχο: θέμα, δομή, εισαγωγή/συμπεράσματα, παράγραφοι, ύφος, τεκμηρίωση, πηγές, δικά σου λόγια, μορφοποίηση, έκταση, γλώσσα.</p></details>`;
 }
 const paras = (t) => String(t || '').split(/\n\s*\n/).filter((x) => x.trim());
 const MODES = [['differ', 'Διαφοροποίησε'], ['simple', 'Πιο απλά'], ['short', 'Πιο σύντομα'], ['example', 'Με παράδειγμα'], ['formal', 'Πιο επίσημα']];
@@ -543,6 +570,7 @@ function stepText(keepScroll) {
    <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div><button class="sec small" id="differBtn" style="flex:0 0 auto">🔀 Διαφοροποίησε όλο το κείμενο</button><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
    ${marks ? `<div class="warn">⚠ ${marks} σημεία περιμένουν έλεγχο.</div>` : ''}
    ${S.review ? reviewPanel() : ''}
+   ${rulesPanel()}
    ${coveragePanel()}
    ${findReplaceCard()}
    ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b> <small data-wc="${i}" style="color:#667">${fmtNum(wordCount(s.text))} λέξεις</small>
@@ -586,6 +614,13 @@ function stepText(keepScroll) {
   });
   view.querySelectorAll('[data-ang]').forEach((el) => el.onchange = () => { S.sections[+el.dataset.ang].angle = el.value; persist(); });
   view.querySelectorAll('[data-r]').forEach((c) => c.onchange = () => { S.review[+c.dataset.r].on = c.checked; persist(); });
+  view.querySelectorAll('[data-fl]').forEach((b) => b.onclick = () => { S.revFilter = b.dataset.fl || null; persist(); stepText(true); });
+  view.querySelectorAll('[data-sel]').forEach((b) => b.onclick = () => { const on = b.dataset.sel === '1'; S.review.forEach((x) => { if (!S.revFilter || x.category === S.revFilter) x.on = on; }); persist(); stepText(true); });
+  view.querySelectorAll('[data-fx]').forEach((b) => b.onclick = async () => {
+    const x = S.review[+b.dataset.fx]; if (!x) return;
+    try { pushUndo(); S.sections[x.sectionIndex].text = await call('fixSection', { job: jobBase(), idx: x.sectionIndex, fixes: [x] }, `Διορθώνω το σημείο (ενότητα ${x.sectionIndex + 1})…`);
+      S.review.splice(+b.dataset.fx, 1); S.slides = []; S.speech = null; persist(); stepText(true); status('Διορθώθηκε το σημείο. Πάτα «Αυτόματος έλεγχος ξανά» για νέο έλεγχο.'); } catch (e) { showErr(e); }
+  });
   if ($('#fixSel')) $('#fixSel').onclick = fixSelected;
   if ($('#reRev')) $('#reRev').onclick = async () => { await polish(); };
   if ($('#op2')) $('#op2').onclick = secondOpinion;
