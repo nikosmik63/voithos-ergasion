@@ -13,13 +13,13 @@ let busy = false;
 const view = $('#view');
 const status = (m) => { $('#status').textContent = m; };
 // Ζωντανή ροή ενεργειών: κάθε πραγματικό στάδιο που εκτελείται εμφανίζεται με ώρα
-let lastEv = 0; const feed = []; let feedOpen = true, feedT0 = 0, feedTimer = null, lastMsg = '';
+let lastEv = 0; const feed = []; let feedOpen = false, feedT0 = 0, feedTimer = null, lastMsg = '';
 const hms = (d) => d.toTimeString().slice(0, 8);
 function renderFeed() {
   const box = $('#activity'); if (!box) return;
-  const show = feedOpen && (busy || feed.length) && feed.length;
+  const show = feedOpen && feed.length;
   box.classList.toggle('hidden', !show);
-  $('#aList').innerHTML = feed.slice(-7).map((f, i, arr) => `<div class="${i === arr.length - 1 && busy ? 'cur' : ''}"><span class="t">${f.t}</span>${i === arr.length - 1 && busy ? '⏳' : '✓'} ${esc(f.m)}</div>`).join('');
+  $('#aList').innerHTML = feed.slice(-7).map((f, i, arr) => `<div class="${i === arr.length - 1 && busy ? 'cur' : ''}"><span class="t">${f.t}</span>${i === arr.length - 1 && busy ? '…' : '✓'} ${esc(f.m)}</div>`).join('');
   box.scrollTop = box.scrollHeight;
 }
 function log(m) {
@@ -30,7 +30,13 @@ function log(m) {
 function feedStart() { feed.length = 0; lastMsg = ''; feedT0 = Date.now(); clearInterval(feedTimer); feedTimer = setInterval(() => { const s = Math.round((Date.now() - feedT0) / 1000); const el = $('#aTime'); if (el) el.textContent = `Χρόνος εργασίας: ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000); }
 window.api.onProgress(log);
 document.addEventListener('DOMContentLoaded', () => {});
-$('#aToggle').onclick = () => { feedOpen = !feedOpen; renderFeed(); };
+$('#aToggle').onclick = () => { feedOpen = !feedOpen; $('#aToggle').textContent = feedOpen ? 'Κλείσιμο' : 'Λεπτομέρειες'; renderFeed(); };
+
+// Αστεία μηνύματα αναμονής: εμφανίζονται μόνο όσο τρέχει κάποια λειτουργία
+const FUNNY = ['Ζεσταίνω τον εγκέφαλο… δεν είναι γρήγορο πράγμα.', 'Ρωτάω πολύ έξυπνους ανθρώπους στο διαδίκτυο (και λίγο και τους άλλους).', 'Φτιάχνω καφέ για το Gemini, γιατί αλλιώς δεν δουλεύει.', 'Ξεφυλλίζω βιβλία χωρίς να τα βρωμίσω.', 'Ψάχνω την καλύτερη λέξη. Βρήκα τρεις και μαλώνουν.', 'Διαβάζω γρήγορα… μην πεις στον καθηγητή ότι τα διάβασα όλα σε δευτερόλεπτα.', 'Στρώνω τις παραγράφους να μην τσαλακωθούν.', 'Μετράω τις λέξεις, δύο φορές για σιγουριά.', 'Βάζω τις τελείες στη θέση τους, μία μία.', 'Κυνηγάω παραπομπές. Κάποιες κρύβονται καλά.', 'Αν βαριέσαι, πήγαινε φτιάξε έναν καφέ. Εδώ είμαι.', 'Κάνω στοίχιση… και στο μυαλό μου, και στο κείμενο.', 'Ο τονισμός είναι δύσκολη υπόθεση. Βάζω και τους τόνους.', 'Σκέφτομαι σαν φοιτητής την παραμονή της προθεσμίας (αλλά πιο ήρεμα).', 'Αναζητώ πηγές που δεν είναι από τον θείο του φίλου μου.', 'Πλένω τις γραμματοσειρές να είναι καθαρές.', 'Μετράω ανάποδα από το 10… κάπου έχω χάσει τον αριθμό.', 'Μιλάω με τους υπολογιστές. Είναι λίγο ντροπαλοί σήμερα.', 'Γυαλίζω τα συμπεράσματα να λάμπουν.', 'Ελέγχω ότι δεν έγραψα «νομίζω» πουθενά. Νομίζω.', 'Λίγη υπομονή: οι καλές εργασίες δεν γίνονται με το πάτημα ενός κουμπιού… καλά, σχεδόν.', 'Ταχτοποιώ τα περιθώρια: δεξιά, αριστερά, και λίγο στη μέση.', 'Ρίχνω μια ματιά στις οδηγίες του καθηγητή. Είναι σοβαρός τύπος.', 'Βάζω τα κείμενα σε σειρά, όπως τα παιδιά στην ουρά του κυλικείου.'];
+let funTimer = null, funIdx = Math.floor(Math.random() * FUNNY.length);
+function funStart() { const el = $('#funny'); const next = () => { funIdx = (funIdx + 1 + Math.floor(Math.random() * 3)) % FUNNY.length; if (el) el.textContent = FUNNY[funIdx]; }; next(); clearInterval(funTimer); funTimer = setInterval(next, 6000); }
+function funStop() { clearInterval(funTimer); const el = $('#funny'); if (el) el.textContent = ''; }
 
 let depth = 0, tOuter = 0;
 async function call(name, payload, msg) {
@@ -38,8 +44,8 @@ async function call(name, payload, msg) {
   if (depth === 0) {
     tOuter = Date.now();
     if (!busy && (!feed.length || Date.now() - lastEv > 60000)) feedStart();
-    busy = true; $('#spinner').classList.remove('hidden');
-    document.querySelectorAll('button').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
+    busy = true; $('#spinner').classList.remove('hidden'); document.body.classList.add('busy'); funStart(); { const t = $('#aTime'); if (t) t.textContent = ''; }
+    document.querySelectorAll('button:not(#aToggle)').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
   }
   depth++;
   if (msg) log(msg);
@@ -50,8 +56,8 @@ async function call(name, payload, msg) {
   } finally {
     window.api.call('awake', false); depth--;
     if (depth === 0) {
-      S.workMs = (S.workMs || 0) + (Date.now() - tOuter); busy = false; $('#spinner').classList.add('hidden');
-      document.querySelectorAll('button').forEach((b) => { b.disabled = b.dataset.was === '1'; });
+      S.workMs = (S.workMs || 0) + (Date.now() - tOuter); busy = false; $('#spinner').classList.add('hidden'); document.body.classList.remove('busy'); funStop(); status('Έτοιμο, μπορείς να συνεχίσεις'); document.title = 'Βοηθός Εργασιών';
+      document.querySelectorAll('button:not(#aToggle)').forEach((b) => { b.disabled = b.dataset.was === '1'; });
     }
     renderFeed();
   }
@@ -112,7 +118,7 @@ const bind = (id, key, num) => { const el = $('#' + id); el.oninput = () => { S[
 function stepTopic() {
   const p = settings.profile || {};
   view.innerHTML = `
-  <div class="card"><b>📂 Έχεις ήδη έτοιμο έγγραφο;</b> <span class="hint">Άνοιξέ το (docx, pdf, txt) για να το επεξεργαστείς, να αλλάξεις τη μορφοποίησή του ή να το διαφοροποιήσεις, χωρίς να γραφτεί εργασία από την αρχή.</span><br><button class="sec" id="openDoc" style="margin-top:8px">Άνοιγμα έτοιμου εγγράφου…</button></div>
+  <div class="card"><b>📂 Έχεις ήδη έτοιμο έγγραφο;</b>${info('Αν έχεις γράψει ήδη μια εργασία (σε Word, PDF ή απλό κείμενο), την ανοίγεις εδώ. Το πρόγραμμα την χωρίζει σε ενότητες και μπορείς να την διορθώσεις, να αλλάξεις τη μορφή της (γραμματοσειρά, διάστιχο) ή να την ξαναγράψεις με άλλα λόγια. Δεν θα γραφτεί νέα εργασία.')} <span class="hint">Άνοιξέ το (docx, pdf, txt) για να το επεξεργαστείς, να αλλάξεις τη μορφοποίησή του ή να το διαφοροποιήσεις, χωρίς να γραφτεί εργασία από την αρχή.</span><br><button class="sec" id="openDoc" style="margin-top:8px">Άνοιγμα έτοιμου εγγράφου…</button></div>
   <h1>Τι εργασία έχεις να κάνεις;</h1>
   <p class="hint">Γράψε το θέμα και ό,τι σου είπε ο εκπαιδευτής. Όσο πιο αναλυτικά, τόσο καλύτερο το αποτέλεσμα.</p>
   <label>Θέμα εργασίας</label><input type="text" id="topic" value="${esc(S.topic)}" placeholder="π.χ. Ασφάλεια και υγιεινή στον χώρο εργασίας">
@@ -363,7 +369,7 @@ async function fixSelected() {
 function coveragePanel() {
   if (!S.coverage || !S.coverage.length) return String(S.instructions || '').trim() && S.sections.length && S.sections.every((s) => s.text) ? '<div class="card"><button class="sec small" id="reCov">📋 Έλεγχος κάλυψης των οδηγιών του εκπαιδευτή</button></div>' : '';
   const ic = { ok: '✅', partial: '🟡', missing: '❌' };
-  return `<div class="card"><b>📋 Κάλυψη των οδηγιών του εκπαιδευτή</b>${S.coverage.map((c) => `<div style="margin:5px 0">${ic[c.status]} ${esc(c.req)}<br><small>${esc(c.note)}</small></div>`).join('')}<button class="sec small" id="reCov" style="margin-top:6px">↻ Έλεγχος ξανά (μετά τις αλλαγές σου)</button></div>`;
+  return `<div class="card"><b>📋 Κάλυψη των οδηγιών του εκπαιδευτή</b> ${info('Συγκρίνει την εργασία με τις οδηγίες του εκπαιδευτή, μία προς μία. ✅ σημαίνει ότι καλύπτεται, 🟡 ότι καλύπτεται εν μέρει και ❌ ότι λείπει. Η έκταση και η μορφοποίηση ελέγχονται με πραγματικά στοιχεία.')}${S.coverage.map((c) => `<div style="margin:5px 0">${ic[c.status]} ${esc(c.req)}<br><small>${esc(c.note)}</small></div>`).join('')}<button class="sec small" id="reCov" style="margin-top:6px">↻ Έλεγχος ξανά (μετά τις αλλαγές σου)</button></div>`;
 }
 async function secondOpinion() {
   try {
@@ -382,7 +388,7 @@ function reviewPanel() {
   const fl = S.revFilter && counts[S.revFilter] ? S.revFilter : null;
   const chip = (id, label, n) => `<button class="${(fl || '') === id ? 'ok' : 'sec'} small" data-fl="${esc(id)}" style="flex:0 0 auto">${esc(label)} (${n})</button>`;
   const shown = r.map((x, i) => [x, i]).filter(([x]) => !fl || x.category === fl);
-  return `<div class="card"><b>🔍 Έλεγχος ποιότητας: ${r.length} παρατηρήσεις</b><p class="hint">Ταξινομημένες από τις πιο σοβαρές. Φιλτράρισε ανά κατηγορία, τσέκαρε όσες θες και πάτα «Διόρθωσε αυτόματα», ή διόρθωσε μία-μία. Οι διορθώσεις αφορούν μόνο την παράγραφο με το πρόβλημα. Οι «ΕΛΕΓΧΟΣ» τις επαληθεύεις εσύ.</p>
+  return `<div class="card"><b>🔍 Έλεγχος ποιότητας: ${r.length} παρατηρήσεις</b> ${info('Το πρόγραμμα διαβάζει την εργασία σαν διορθωτής και σημειώνει προβλήματα: ισχυρισμούς χωρίς πηγή, επαναλήψεις, λάθη, ύφος που δεν ταιριάζει, κάτι που λείπει από τις οδηγίες. 🔴 είναι τα σοβαρά, 🟠 τα μέτρια, ⚪ τα μικρά. Τα κουμπιά πάνω από τη λίστα φιλτράρουν ανά είδος προβλήματος.')}<p class="hint">Ταξινομημένες από τις πιο σοβαρές. Φιλτράρισε ανά κατηγορία, τσέκαρε όσες θες και πάτα «Διόρθωσε αυτόματα», ή διόρθωσε μία-μία. Οι διορθώσεις αφορούν μόνο την παράγραφο με το πρόβλημα. Οι «ΕΛΕΓΧΟΣ» τις επαληθεύεις εσύ.</p>
     <div class="row" style="gap:6px;margin:6px 0">${chip('', 'Όλες', r.length)}${Object.keys(counts).sort((a, b) => counts[b] - counts[a]).map((c) => chip(c, c, counts[c])).join('')}</div>
     <div class="row" style="gap:8px;margin-bottom:4px"><button class="sec small" data-sel="1" style="flex:0 0 auto">Επιλογή εμφανιζόμενων</button><button class="sec small" data-sel="0" style="flex:0 0 auto">Καμία</button></div>
     ${shown.map(([x, i]) => { const sv = SEV[x.severity] || SEV.med; return `<div class="row" style="align-items:flex-start;gap:6px;margin:4px 0"><label class="chk" style="align-items:flex-start;flex:1"><input type="checkbox" data-r="${i}" ${x.on ? 'checked' : ''}><span>${sv[0]} <b>${esc(x.category)}</b> · ενότητα ${x.sectionIndex + 1}${x.quote ? ` · «${esc(x.quote)}»` : ''}<br><small>${esc(x.problem)} <i>→ ${esc(x.fix)}</i></small></span></label>${x.category === 'ΕΛΕΓΧΟΣ' ? '' : `<button class="sec small" data-fx="${i}" style="flex:0 0 auto" title="Διόρθωσε μόνο αυτό το σημείο">Διόρθωσε</button>`}</div>`; }).join('')}
@@ -396,7 +402,7 @@ function rulesPanel() {
   const cits = [...all.matchAll(/\[(\d+)/g)].map((m) => +m[1]); const f = getFmt();
   const item = (ok, t, d) => `<div style="margin:3px 0">${ok === null ? '➖' : ok ? '✅' : '❌'} <b>${t}</b>${d ? ` <small style="color:#667">${d}</small>` : ''}</div>`;
   const hi = (S.review || []).filter((x) => x.severity === 'high').length;
-  return `<details class="card"><summary>📋 Λίστα ελέγχου γενικών κανόνων εργασίας</summary>
+  return `<details class="card"><summary>📋 Λίστα ελέγχου γενικών κανόνων εργασίας</summary>${info('Μια γρήγορη λίστα με όσα πρέπει να έχει κάθε εργασία (εισαγωγή, συμπεράσματα, πηγές, παραπομπές, έκταση κ.ά.). ✅ σημαίνει ότι ισχύει, ❌ ότι θέλει δουλειά, ➖ ότι δεν εφαρμόζεται ή δεν έχει ελεγχθεί ακόμα.')}
     ${item(h.some((x) => /εισαγωγ/.test(x)), 'Εισαγωγή')}${item(h.some((x) => /συμπερασμ|επίλογ/.test(x)), 'Συμπεράσματα')}
     ${item(used ? true : null, 'Βιβλιογραφία', used ? used + ' πηγές' : 'δεν υπάρχουν πηγές')}
     ${item(used ? cits.length > 0 && cits.every((n) => n >= 1 && n <= used) : null, 'Παραπομπές μέσα στο κείμενο', used ? 'όλες δείχνουν σε υπαρκτή πηγή' : '')}
@@ -407,6 +413,8 @@ function rulesPanel() {
     ${item(true, 'Μορφοποίηση', `${esc(f.font)} ${f.size}pt, διάστιχο ${String(f.lineSpacing).replace('.', ',')}, ${f.pageNumbers ? 'με' : 'χωρίς'} αρίθμηση σελίδων`)}
     <p class="hint">Οι κανόνες εφαρμόζονται και στη συγγραφή και στον έλεγχο: θέμα, δομή, εισαγωγή/συμπεράσματα, παράγραφοι, ύφος, τεκμηρίωση, πηγές, δικά σου λόγια, μορφοποίηση, έκταση, γλώσσα.</p></details>`;
 }
+// Μικρό πτυσσόμενο σύμβολο πληροφοριών (ⓘ): πατάς και ανοίγει σύντομη εξήγηση
+const info = (t) => `<details class="info"><summary title="Τι κάνει αυτό;">ⓘ</summary><span>${t}</span></details>`;
 const paras = (t) => String(t || '').split(/\n\s*\n/).filter((x) => x.trim());
 const MODES = [['differ', 'Διαφοροποίησε'], ['simple', 'Πιο απλά'], ['short', 'Πιο σύντομα'], ['example', 'Με παράδειγμα'], ['formal', 'Πιο επίσημα']];
 // Χωρίζει έτοιμο κείμενο σε ενότητες από τις γραμμές που μοιάζουν με τίτλους
@@ -480,7 +488,7 @@ function counterHtml() {
   if (lim.maxWords && w > lim.maxWords) { cls = 'err'; note = ` — ξεπερνά το όριο των ${fmtNum(lim.maxWords)} λέξεων κατά ${fmtNum(w - lim.maxWords)}`; }
   else if (lim.minWords && w < lim.minWords) { cls = 'warn'; note = ` — λείπουν ${fmtNum(lim.minWords - w)} λέξεις για το ελάχιστο των ${fmtNum(lim.minWords)}`; }
   else if (lim.maxWords) note = ` — εντός ορίου (μέχρι ${fmtNum(lim.maxWords)})`;
-  return `<div class="${cls}" id="wcBox" style="margin:0">📏 <b>${fmtNum(w)} λέξεις</b> · περίπου ${pg} ${pg === 1 ? 'σελίδα' : 'σελίδες'} στο Word${note}</div>`;
+  return `<div class="${cls}" id="wcBox" style="margin:0">📏 <b>${fmtNum(w)} λέξεις</b> · περίπου ${pg} ${pg === 1 ? 'σελίδα' : 'σελίδες'} στο Word${note} ${info('Μετράει πόσες λέξεις έχει όλη η εργασία και πόσες σελίδες θα βγουν στο Word με τη μορφοποίηση που έχεις διαλέξει. Αν ο εκπαιδευτής έδωσε όριο λέξεων, σε προειδοποιεί όταν το ξεπερνάς ή υπολείπεσαι.')}</div>`;
 }
 function updateCounter() {
   const b = $('#wcBox'); if (b) b.outerHTML = counterHtml();
@@ -495,7 +503,7 @@ function formatPanel() {
   const num = (id, v, min, max, step) => `<input type="number" id="${id}" value="${v}" min="${min}" max="${max}" step="${step}">`;
   const col = (label, inner) => `<div style="min-width:110px"><label>${label}</label>${inner}</div>`;
   return `<details class="card" id="fmtCard" open><summary>📐 Μορφοποίηση εγγράφου (Word)</summary>
-    <p class="hint">${found.length ? '✅ Από τις οδηγίες του εκπαιδευτή διάβασα: <b>' + esc(found.join(' · ')) + '</b>.' : hasIns ? 'Στις οδηγίες δεν βρήκα ρητή μορφοποίηση· ισχύουν οι προεπιλογές.' : 'Δεν έχεις βάλει οδηγίες εκπαιδευτή· ισχύουν οι προεπιλογές.'} Ό,τι αλλάξεις εδώ φαίνεται στο κείμενο παρακάτω και εφαρμόζεται στο αρχείο Word.</p>
+    <p class="hint">${info('Εδώ ορίζεις πώς θα φαίνεται το έγγραφο Word: γραμματοσειρά, μέγεθος γραμμάτων, απόσταση μεταξύ γραμμών (διάστιχο), στοίχιση και κενά στις άκρες της σελίδας (περιθώρια). Ό,τι αλλάζεις φαίνεται αμέσως στο κείμενο παρακάτω και μπαίνει στο αρχείο Word. Αν ο εκπαιδευτής έχει δώσει οδηγίες, τις διαβάζει το πρόγραμμα μόνο του.')} ${found.length ? '✅ Από τις οδηγίες του εκπαιδευτή διάβασα: <b>' + esc(found.join(' · ')) + '</b>.' : hasIns ? 'Στις οδηγίες δεν βρήκα ρητή μορφοποίηση· ισχύουν οι προεπιλογές.' : 'Δεν έχεις βάλει οδηγίες εκπαιδευτή· ισχύουν οι προεπιλογές.'} Ό,τι αλλάξεις εδώ φαίνεται στο κείμενο παρακάτω και εφαρμόζεται στο αρχείο Word.</p>
     <div class="row">${col('Γραμματοσειρά', `<select id="fFont">${fonts.map((x) => opt(x, x, f.font)).join('')}</select>`)}
       ${col('Μέγεθος (pt)', num('fSize', f.size, 8, 20, 1))}
       ${col('Διάστιχο', `<select id="fLine">${lines.map(([v, l]) => opt(v, l, f.lineSpacing)).join('')}</select>`)}
@@ -556,7 +564,7 @@ function toolbar(i, k, isTable) {
   return `<div class="tb">${isTable ? '' : b('b', '<b>B</b>', 'Έντονα: επίλεξε λέξεις και πάτα') + b('i', '<i>I</i>', 'Πλάγια: επίλεξε λέξεις και πάτα') + b('h', 'Υπότιτλος', 'Κάνε την παράγραφο υπότιτλο (ξανά για να γυρίσει)') + b('ul', '• Κουκκίδες', 'Κάνε τις γραμμές κουκκίδες') + b('ol', '1. Αρίθμηση', 'Κάνε τις γραμμές αριθμημένη λίστα')}<span style="flex:1"></span>${b('up', '↑', 'Μετακίνηση πάνω') + b('dn', '↓', 'Μετακίνηση κάτω') + b('del', '✕', 'Διαγραφή παραγράφου (υπάρχει «Αναίρεση»)')}</div>`;
 }
 function findReplaceCard() {
-  return `<details class="card"><summary>🔎 Βρες και αντικατάστησε σε όλο το κείμενο</summary>
+  return `<details class="card"><summary>🔎 Βρες και αντικατάστησε σε όλο το κείμενο</summary>${info('Γράφεις μια λέξη ή φράση και τι θέλεις να γίνει στη θέση της, και αλλάζει παντού στην εργασία με ένα πάτημα. Χρήσιμο π.χ. αν έχεις γράψει λάθος ένα όνομα. Αν κάτι δεν σου αρέσει, το «Αναίρεση» το γυρίζει πίσω.')}
     <div class="row" style="align-items:end"><div><label>Βρες</label><input type="text" id="frFind"></div><div><label>Αντικατάστησε με</label><input type="text" id="frRep"></div><button class="sec" id="frGo" style="flex:0 0 auto">Αντικατάσταση όλων</button></div>
     <label class="chk"><input type="checkbox" id="frCase"> Να ξεχωρίζουν κεφαλαία και πεζά</label></details>`;
 }
@@ -567,16 +575,16 @@ function stepText(keepScroll) {
   const marks = S.sections.reduce((n, s) => n + ((s.text || '').match(/\[\[ΕΛΕΓΧΟΣ/g) || []).length, 0);
   view.innerHTML = `<h1>Κείμενο</h1><p class="hint">Διάβασε κάθε παράγραφο και διόρθωσέ την όπως θες: γράψε μέσα της, κάνε λέξεις <b>έντονες</b> ή <i>πλάγιες</i>, μετακίνησέ τη, ή ζήτα να ξαναγραφτεί πιο απλά, πιο σύντομα, με παράδειγμα ή πιο επίσημα. Τα σημεία <b>[[ΕΛΕΓΧΟΣ: …]]</b> θέλουν δική σου επαλήθευση· στο Word βγαίνουν κίτρινα.</p>
    ${formatPanel()}
-   <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div><button class="sec small" id="differBtn" style="flex:0 0 auto">🔀 Διαφοροποίησε όλο το κείμενο</button><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
+   <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div>${info('Το κουμπί «Διαφοροποίησε» ξαναγράφει κάθε παράγραφο με άλλες λέξεις και άλλη σειρά, κρατώντας το ίδιο νόημα, ώστε να μη μοιάζει με το αρχικό κείμενο. Το «Αναίρεση» γυρίζει την τελευταία αλλαγή που έκανες στο κείμενο (μέχρι 30 φορές).')}<button class="sec small" id="differBtn" style="flex:0 0 auto">🔀 Διαφοροποίησε όλο το κείμενο</button><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
    ${marks ? `<div class="warn">⚠ ${marks} σημεία περιμένουν έλεγχο.</div>` : ''}
    ${S.review ? reviewPanel() : ''}
    ${rulesPanel()}
    ${coveragePanel()}
    ${findReplaceCard()}
-   ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b> <small data-wc="${i}" style="color:#667">${fmtNum(wordCount(s.text))} λέξεις</small>
+   ${S.sections.map((s, i) => `<div class="card"><b>${i + 1}. ${esc(s.heading)}</b> <small data-wc="${i}" style="color:#667">${fmtNum(wordCount(s.text))} λέξεις</small> ${info('Κάθε παράγραφος της ενότητας έχει δικό της πλαίσιο που μπορείς να γράψεις μέσα. Πάνω της υπάρχουν εργαλεία: <b>B</b> κάνει έντονες τις λέξεις που επέλεξες, <i>I</i> πλάγιες, «Υπότιτλος» κάνει την παράγραφο τίτλο, «Κουκκίδες» και «Αρίθμηση» φτιάχνουν λίστα, τα βέλη ↑ ↓ τη μετακινούν και το ✕ τη σβήνει. Από κάτω υπάρχουν κουμπιά που την ξαναγράφουν: «Διαφοροποίησε» με άλλα λόγια, «Πιο απλά», «Πιο σύντομα», «Με παράδειγμα», «Πιο επίσημα».')}
      ${s.text ? paras(s.text).map((pt, k) => { const tbl = pt.trim().startsWith('|'); return `${toolbar(i, k, tbl)}<textarea class="para" data-t="${i}" data-k="${k}" style="margin-top:4px;min-height:60px">${esc(pt)}</textarea>${tbl ? '' : `<div class="row" style="gap:6px;margin-top:2px">${MODES.map(([m, l]) => `<button class="sec small" data-rw="${i}:${k}:${m}" style="flex:0 0 auto">${l}</button>`).join('')}</div>`}`; }).join('')
-       + `<div class="row" style="margin-top:10px;align-items:flex-end"><div style="flex:1"><textarea class="para" id="np${i}" placeholder="Πρόσθεσε εδώ νέα παράγραφο στο τέλος της ενότητας…" style="min-height:44px"></textarea></div><button class="sec small" data-np="${i}" style="flex:0 0 auto">＋ Πρόσθεσε παράγραφο</button></div>`
-       + `<div class="row" style="margin-top:8px;align-items:center"><select data-ang="${i}" style="flex:0 0 auto">${ANGLES.map(([v, l]) => `<option value="${v}" ${s.angle === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="sec small" data-re="${i}" style="flex:0 0 auto">↻ Ξανάγραψε όλη την ενότητα</button></div>` : '<p class="hint">Γράφεται…</p>'}</div>`).join('')}`;
+       + `<div class="row" style="margin-top:10px;align-items:flex-end"><div style="flex:1"><textarea class="para" id="np${i}" placeholder="Πρόσθεσε εδώ νέα παράγραφο στο τέλος της ενότητας…" style="min-height:44px"></textarea></div>${info('Γράψε εδώ ένα νέο κομμάτι κειμένου και πάτα το κουμπί: προστίθεται στο τέλος αυτής της ενότητας.')}<button class="sec small" data-np="${i}" style="flex:0 0 auto">＋ Πρόσθεσε παράγραφο</button></div>`
+       + `<div class="row" style="margin-top:8px;align-items:center"><select data-ang="${i}" style="flex:0 0 auto">${ANGLES.map(([v, l]) => `<option value="${v}" ${s.angle === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="sec small" data-re="${i}" style="flex:0 0 auto">↻ Ξανάγραψε όλη την ενότητα</button>${info('Η λίστα αριστερά διαλέγει από ποια οπτική θα γραφτεί η ενότητα (π.χ. πρακτική, θεωρητική). Το κουμπί «Ξανάγραψε όλη την ενότητα» την γράφει από την αρχή· το «Αναίρεση» την επαναφέρει αν δεν σου αρέσει.')}</div>` : '<p class="hint">Γράφεται…</p>'}</div>`).join('')}`;
   const grow = (el) => { el.style.height = 'auto'; el.style.height = Math.max(60, el.scrollHeight + 4) + 'px'; };
   bindFormat();
   $('#undoBtn').onclick = undo;

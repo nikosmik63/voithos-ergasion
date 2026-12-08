@@ -7,16 +7,17 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="topbar"></div>
 <header>
-  <div class="brand">📘 Βοηθός Εργασιών</div>
+  <div class="brand">Βοηθός Εργασιών</div>
   <nav id="steps"></nav>
-  <button id="btnUpdate" class="ghost">🔄 Ενημέρωση</button>
-  <button id="btnHelp" class="ghost">❔ Βοήθεια</button>
-  <button id="btnSettings" class="ghost">⚙ Ρυθμίσεις</button>
+  <button id="btnUpdate" class="ghost" title="Έλεγχος για νέα έκδοση">Ενημέρωση</button>
+  <button id="btnHelp" class="ghost">Βοήθεια</button>
+  <button id="btnSettings" class="ghost">Ρυθμίσεις</button>
 </header>
 <main id="view"></main>
 <div id="activity" class="hidden"><div class="ahead"><b>Τι κάνω τώρα</b><span id="aTime"></span></div><div id="aList"></div></div>
-<footer><span id="status">Έτοιμο</span><div id="spinner" class="hidden"></div><button class="ghost" id="aToggle" style="margin-left:auto;background:#fff;color:#1f3a5f;border:1px solid #c8d3df;padding:4px 10px;font-size:13px">📋 Λεπτομέρειες</button></footer>
+<footer><div id="pill"><div id="spinner" class="hidden"></div><span id="status">Έτοιμο</span></div><span id="funny"></span><button class="ghost" id="aToggle">Λεπτομέρειες</button></footer>
 <script src="app.js"></script>
 </body>
 </html>
