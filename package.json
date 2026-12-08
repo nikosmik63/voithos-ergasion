@@ -1,7 +1,7 @@
 {
   "name": "ergasies-saek",
   "productName": "Βοηθός Εργασιών",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Έρευνα, σύνταξη και δημιουργία εργασιών Word και PowerPoint",
   "main": "main.js",
   "author": "Νίκος Μικεδάκης",

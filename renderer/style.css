@@ -29,7 +29,7 @@ button.ghost:hover{background:var(--soft);color:var(--ink)}
 button.sec{background:var(--panel);color:var(--ink);border:1px solid var(--bd)}
 button.sec:hover{background:var(--soft)}
 button.ok{background:var(--ok)} button.ok:hover{background:#3d6849} button.small{padding:4px 10px;font-size:13.5px}
-.bar{display:flex;gap:10px;justify-content:space-between;margin-top:22px;position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 35%);padding-top:14px}
+.bar{display:flex;gap:10px;justify-content:space-between;margin-top:22px;position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 35%);padding-top:14px;padding-right:74px}
 .src{display:flex;gap:8px;align-items:center;margin:6px 0}.src input[type=text]{flex:1}
 .src a{font-size:13px;color:var(--acc2);word-break:break-all}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:8px}
@@ -59,7 +59,7 @@ body.busy #pill::before{display:none}
 #funny{flex:1 1 0;min-width:0;text-align:right;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--mute)}
 body.busy main{cursor:progress}
 #aTime{font-variant-numeric:tabular-nums;white-space:nowrap}
-#activity{position:fixed;right:14px;bottom:46px;width:min(540px,92vw);max-height:46vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--bd);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.12);padding:10px 14px;font-size:13px;z-index:20}
+#activity{position:fixed;left:14px;bottom:46px;width:min(540px,92vw);max-height:46vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--bd);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.12);padding:10px 14px;font-size:13px;z-index:20}
 #activity .ahead{display:flex;justify-content:space-between;margin-bottom:6px;color:var(--ink)}
 #aList div{padding:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #aList .t{color:var(--mute);margin-right:8px;font-variant-numeric:tabular-nums}
@@ -110,3 +110,27 @@ body.lib #stage{display:none}
 .dsg .sw{width:34px;height:34px;border-radius:50%;border:3px solid var(--panel);box-shadow:0 0 0 1px var(--bd);cursor:pointer}
 .dsg .sw.sel{box-shadow:0 0 0 3px var(--acc)}
 .sim{background:#fff6dd;border:1px solid #e3cf8f;border-radius:12px;padding:10px 14px;margin:8px 0}
+
+/* Συνομιλία */
+#chatFab{position:fixed;right:18px;bottom:50px;width:54px;height:54px;border-radius:50%;padding:0;display:flex;align-items:center;justify-content:center;background:var(--acc);border:none;box-shadow:0 6px 20px rgba(0,0,0,.22);z-index:30;cursor:pointer;transition:transform .15s}
+#chatFab:hover{transform:scale(1.06);background:var(--acc2)}
+#chatFab.open{background:var(--ink)}
+#chatDot{position:absolute;top:4px;right:4px;width:12px;height:12px;border-radius:50%;background:#e5484d;border:2px solid #fff}
+#chatPanel{position:fixed;right:18px;bottom:116px;width:min(400px,94vw);height:min(560px,70vh);background:var(--panel);border:1px solid var(--bd);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.2);z-index:30;display:flex;flex-direction:column;overflow:hidden}
+#chatPanel.hidden{display:none}
+#chatPanel .chead{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--bd);background:var(--soft)}
+#chatPanel .csub{font-size:12px;color:var(--mute);max-width:290px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chatList{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.cm{max-width:88%;padding:8px 12px;border-radius:14px;font-size:14px;line-height:1.45;word-wrap:break-word}
+.cm.me{align-self:flex-end;background:var(--acc);color:#fff;border-bottom-right-radius:4px}
+.cm.bot{align-self:flex-start;background:var(--panel);border:1px solid var(--bd);border-bottom-left-radius:4px}
+.cdone{margin-top:6px;padding-top:6px;border-top:1px dashed var(--bd);font-size:12.5px;color:var(--ok)}
+.cdone a{color:var(--acc);margin-left:6px}
+.typing{display:flex;gap:4px;padding:12px 14px}
+.typing span{width:7px;height:7px;border-radius:50%;background:var(--mute);animation:cb 1s infinite}
+.typing span:nth-child(2){animation-delay:.15s}.typing span:nth-child(3){animation-delay:.3s}
+@keyframes cb{0%,60%,100%{opacity:.25;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+#chatSugg{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 8px;background:var(--bg)}
+#chatPanel .cin{display:flex;gap:8px;padding:10px;border-top:1px solid var(--bd);align-items:flex-end}
+#chatIn{flex:1;resize:none;border:1px solid var(--bd);border-radius:12px;padding:8px 10px;font:inherit;font-size:14px;max-height:110px;min-height:38px}
+#chatSend{flex:0 0 auto;width:40px;height:38px;padding:0;border-radius:12px}

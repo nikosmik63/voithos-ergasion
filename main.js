@@ -149,6 +149,7 @@ ipcMain.handle('speech', wrap((job) => pipeline.speech(loadSettings(), job, prog
 ipcMain.handle('coverage', wrap((job) => pipeline.coverage(loadSettings(), job, progress)));
 ipcMain.handle('format:defaults', wrap(() => ({ defaults: DEFAULT_FORMAT, fonts: FONTS, palettes: PALETTES, covers: COVERS })));
 ipcMain.handle('format:fromInstructions', wrap((job) => pipeline.formatFromInstructions(loadSettings(), job, progress)));
+ipcMain.handle('chat:send', wrap((p) => { if (!loadSettings().apiKey) throw new Error('Πρώτα βάλε το κλειδί Gemini (κουμπί «Οδηγός»).'); return pipeline.chat(loadSettings(), p); }));
 ipcMain.handle('fixSection', wrap((p) => pipeline.fixSection(loadSettings(), p.job, p.idx, p.fixes, progress)));
 ipcMain.handle('slides', wrap((job) => pipeline.slides(loadSettings(), job, progress)));
 ipcMain.handle('styleCard', wrap(async (p) => {

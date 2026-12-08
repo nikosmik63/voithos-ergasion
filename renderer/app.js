@@ -5,7 +5,7 @@ const STEPS = ['Θέμα', 'Έρευνα', 'Περίγραμμα', 'Κείμεν
 
 const freshState = () => ({
   step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null, format: null, formatFor: '', formatFound: [], limits: {},
-  notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null, workId: '', course: '', basedOn: '', simAck: '', briefTopics: [], briefSummary: []
+  notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null, workId: '', course: '', basedOn: '', simAck: '', briefTopics: [], briefSummary: [], chat: []
 });
 let S = freshState();
 let settings = { profile: {} };
@@ -46,7 +46,7 @@ async function call(name, payload, msg) {
     tOuter = Date.now();
     if (!busy && (!feed.length || Date.now() - lastEv > 60000)) feedStart();
     busy = true; $('#spinner').classList.remove('hidden'); document.body.classList.add('busy'); funStart(); { const t = $('#aTime'); if (t) t.textContent = ''; }
-    document.querySelectorAll('button:not(#aToggle)').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
+    document.querySelectorAll('button:not(#aToggle):not(.chatx)').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
   }
   depth++;
   if (msg) log(msg);
@@ -58,7 +58,7 @@ async function call(name, payload, msg) {
     window.api.call('awake', false); depth--;
     if (depth === 0) {
       S.workMs = (S.workMs || 0) + (Date.now() - tOuter); busy = false; $('#spinner').classList.add('hidden'); document.body.classList.remove('busy'); funStop(); status('Έτοιμο, μπορείς να συνεχίσεις'); document.title = 'Βοηθός Εργασιών';
-      document.querySelectorAll('button:not(#aToggle)').forEach((b) => { b.disabled = b.dataset.was === '1'; });
+      document.querySelectorAll('button:not(#aToggle):not(.chatx)').forEach((b) => { b.disabled = b.dataset.was === '1'; });
     }
     renderFeed();
   }
@@ -134,6 +134,7 @@ function render() {
   document.body.classList.remove('lib');
   renderNav(); view.scrollTop = 0;
   [stepTopic, stepResearch, stepOutline, stepText, stepImages, stepFiles][S.step]();
+  chatRefresh();
 }
 function bar(back, nextLabel, nextFn, nextClass = '') {
   const d = document.createElement('div'); d.className = 'bar';
@@ -963,6 +964,117 @@ async function buildFiles() {
   } catch (e) { showErr(e); }
 }
 
+/* ---------- Συνομιλία (φούσκα κάτω δεξιά) ---------- */
+const CHAT_NUM = { size: [8, 20], lineSpacing: [1, 3], marginTop: [0.5, 6], marginBottom: [0.5, 6], marginLeft: [0.5, 6], marginRight: [0.5, 6], indent: [0, 3] };
+let chatOpen = false, chatBusy = false, chatLibMsgs = [];
+const chatMsgs = () => (document.body.classList.contains('lib') ? chatLibMsgs : (S.chat = S.chat || []));
+function chatCtx() {
+  const lib = document.body.classList.contains('lib');
+  const f = getFmt();
+  return { step: lib ? -1 : S.step, stepName: lib ? 'Οθόνη «Οι εργασίες μου»' : STEPS[S.step], topic: lib ? '' : S.topic, title: lib ? '' : S.title, instructions: lib ? '' : S.instructions,
+    formatSummary: `γραμματοσειρά ${f.font}, ${f.size}pt, διάστιχο ${f.lineSpacing}, ${f.align === 'justify' ? 'πλήρης στοίχιση' : 'αριστερή στοίχιση'}, χρώματα ${f.palette}, εξώφυλλο ${f.coverStyle}`,
+    palettes: Object.keys(FMT_PAL), covers: Object.keys(FMT_COV), sections: lib ? [] : S.sections.map((x) => ({ heading: x.heading, text: x.text || '' })) };
+}
+function chatBuild() {
+  if ($('#chatFab')) return;
+  const fab = document.createElement('button');
+  fab.id = 'chatFab'; fab.className = 'chatx'; fab.title = 'Συνομιλία με τον βοηθό';
+  fab.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-5.4A8 8 0 1 1 21 12z"/></svg><span id="chatDot" class="hidden"></span>';
+  const pn = document.createElement('div');
+  pn.id = 'chatPanel'; pn.className = 'hidden';
+  pn.innerHTML = '<div class="chead"><div><b>Βοηθός συνομιλίας</b><div class="csub" id="chatSub"></div></div><button class="ghost chatx" id="chatClose" title="Κλείσιμο">✕</button></div><div id="chatList"></div><div id="chatSugg"></div><div class="cin"><textarea id="chatIn" rows="1" placeholder="Ρώτα κάτι ή γράψε μια αλλαγή…"></textarea><button class="chatx" id="chatSend" title="Αποστολή">➤</button></div>';
+  document.body.appendChild(pn); document.body.appendChild(fab);
+  const toggle = () => { chatOpen = !chatOpen; pn.classList.toggle('hidden', !chatOpen); fab.classList.toggle('open', chatOpen); $('#chatDot').classList.add('hidden'); if (chatOpen) { chatRefresh(); setTimeout(() => $('#chatIn').focus(), 50); } };
+  fab.onclick = toggle; $('#chatClose').onclick = toggle;
+  $('#chatSend').onclick = () => chatSend();
+  const ta = $('#chatIn');
+  ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSend(); } };
+  ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(110, ta.scrollHeight) + 'px'; };
+}
+const chatHtml = (t) => esc(t).replace(/\n/g, '<br>');
+function chatRefresh() {
+  chatBuild();
+  const list = $('#chatList'); if (!list) return;
+  const lib = document.body.classList.contains('lib');
+  $('#chatSub').textContent = lib ? 'Ρώτα ό,τι θες για την εφαρμογή' : (S.title || S.topic || 'Νέα εργασία');
+  const m = chatMsgs();
+  list.innerHTML = (m.length ? '' : `<div class="cm bot">Γεια σου! Μπορείς να με ρωτήσεις ό,τι θες ή να μου πεις μια αλλαγή, και θα την κάνω στην εργασία σου.${lib ? '' : ' Π.χ. «κάνε την εισαγωγή πιο σύντομη» ή «άλλαξε τη γραμματοσειρά σε Times New Roman».'}</div>`) +
+    m.map((x, i) => `<div class="cm ${x.role === 'user' ? 'me' : 'bot'}">${chatHtml(x.text)}${(x.done || []).length ? '<div class="cdone">' + x.done.map((d) => '✅ ' + esc(d)).join('<br>') + (x.canUndo && i === m.length - 1 && chatUndoFn ? ' <a href="#" id="chatUndo">Αναίρεση</a>' : '') + '</div>' : ''}</div>`).join('') +
+    (chatBusy ? '<div class="cm bot typing"><span></span><span></span><span></span></div>' : '');
+  const sg = $('#chatSugg');
+  const hasText = !lib && S.sections.some((x) => x.text);
+  const sugg = lib ? ['Πώς ξεκινάω μια εργασία;', 'Τι κάνει το κουμπί «Αντίγραφο για βελτίωση»;'] : hasText ? ['Κάνε την εισαγωγή πιο σύντομη', 'Γράψε πιο απλά το συμπέρασμα', 'Άλλαξε το διάστιχο σε 1,5', 'Τι να διορθώσω πρώτα;'] : ['Τι κάνω σε αυτό το βήμα;', 'Πώς βάζω δική μου φωτογραφία;'];
+  sg.innerHTML = !m.length && !chatBusy ? sugg.map((t) => `<button class="sec small chatx" data-sg="${esc(t)}">${esc(t)}</button>`).join('') : '';
+  sg.querySelectorAll('[data-sg]').forEach((b) => b.onclick = () => chatSend(b.dataset.sg));
+  const u = $('#chatUndo'); if (u) u.onclick = (e) => { e.preventDefault(); chatUndoNow(); };
+  list.scrollTop = list.scrollHeight;
+}
+let chatUndoFn = null;
+function chatUndoNow() { if (!chatUndoFn) return; const f = chatUndoFn; chatUndoFn = null; f(); const m = chatMsgs(); m.push({ role: 'bot', text: 'Αναιρέθηκε η τελευταία αλλαγή.' }); persist(); chatRefresh(); }
+function applyChatActions(actions) {
+  const done = []; if (!actions.length) return { done };
+  if (document.body.classList.contains('lib')) return { done, note: 'Άνοιξε πρώτα μια εργασία για να την αλλάξω.' };
+  if (busy) return { done, note: 'Τώρα τρέχει μια λειτουργία. Ξαναζήτησέ το όταν τελειώσει για να το εφαρμόσω.' };
+  const before = { texts: S.sections.map((x) => x.text || ''), format: S.format ? { ...S.format } : null, title: S.title, step: S.step };
+  let changed = false, goStep = null; const skipped = [];
+  for (const a of actions) {
+    if (!a || typeof a !== 'object') continue;
+    if (a.type === 'edit_section') {
+      const sec = S.sections[+a.index], t = String(a.text || '').trim();
+      if (!sec) { skipped.push('ενότητα που δεν υπάρχει'); continue; }
+      const oldW = wordCount(sec.text), newW = wordCount(t);
+      if (!sec.text) { skipped.push(`η ενότητα ${+a.index + 1} δεν έχει γραφτεί ακόμα`); continue; }
+      if (newW < 15 || (oldW > 120 && newW < oldW * 0.3)) { skipped.push(`η αλλαγή στην ενότητα ${+a.index + 1} έβγαινε πολύ μικρή, δεν την εφάρμοσα`); continue; }
+      sec.text = t; changed = true; done.push(`Άλλαξα την ενότητα ${+a.index + 1} «${sec.heading}»`);
+    } else if (a.type === 'replace') {
+      const f = String(a.find || ''); if (f.length < 2) continue;
+      let n = 0; S.sections.forEach((sec) => { if (sec.text && sec.text.includes(f)) { n += sec.text.split(f).length - 1; sec.text = sec.text.split(f).join(String(a.replace ?? '')); } });
+      if (n) { changed = true; done.push(`Αντικατέστησα «${f.slice(0, 40)}» (${n} φορ${n === 1 ? 'ά' : 'ές'})`); } else skipped.push(`δεν βρήκα το «${f.slice(0, 40)}»`);
+    } else if (a.type === 'format') {
+      const ch = a.changes || {}, out = {};
+      for (const [k, v] of Object.entries(ch)) {
+        if (CHAT_NUM[k]) { const n = Number(v); if (Number.isFinite(n) && n >= CHAT_NUM[k][0] && n <= CHAT_NUM[k][1]) out[k] = n; }
+        else if (k === 'font') { const f = FMT_FONTS.find((x) => x.toLowerCase() === String(v).toLowerCase()); if (f) out[k] = f; else skipped.push(`η γραμματοσειρά «${v}» δεν υπάρχει στη λίστα`); }
+        else if (k === 'align') { if (v === 'justify' || v === 'left') out[k] = v; }
+        else if (k === 'pageNumbers' || k === 'blackHeadings') out[k] = !!v;
+        else if (k === 'palette') { if (FMT_PAL[v]) out[k] = v; }
+        else if (k === 'coverStyle') { if (FMT_COV[v]) out[k] = v; }
+      }
+      if (Object.keys(out).length) { S.format = { ...getFmt(), ...out }; changed = true; done.push('Άλλαξα τη μορφοποίηση: ' + Object.entries(out).map(([k, v]) => `${({ font: 'γραμματοσειρά', size: 'μέγεθος', lineSpacing: 'διάστιχο', align: 'στοίχιση', indent: 'εσοχή', pageNumbers: 'αρίθμηση σελίδων', blackHeadings: 'μαύροι τίτλοι', palette: 'χρώματα', coverStyle: 'εξώφυλλο' })[k] || 'περιθώριο'} → ${typeof v === 'boolean' ? (v ? 'ναι' : 'όχι') : (k === 'align' ? (v === 'justify' ? 'πλήρης' : 'αριστερή') : (k === 'palette' ? FMT_PAL[v].name : (k === 'coverStyle' ? FMT_COV[v].name : v)))}`).join(', ')); }
+    } else if (a.type === 'title') {
+      const t = String(a.text || '').trim(); if (t.length > 3 && t.length < 200) { S.title = t; changed = true; done.push('Άλλαξα τον τίτλο'); }
+    } else if (a.type === 'goto') { const n = +a.step; if (n >= 0 && n <= 5 && n <= (S.maxStep || 0)) goStep = n; else skipped.push('δεν έχεις φτάσει ακόμα σε αυτό το βήμα'); }
+  }
+  if (changed) {
+    if (done.some((d) => /ενότητα|Αντικατέστησα/.test(d))) { pushUndo(); S.slides = []; S.speech = null; }
+    chatUndoFn = () => {
+      S.sections.forEach((x, i) => { if (before.texts[i] !== undefined) x.text = before.texts[i]; });
+      S.format = before.format; S.title = before.title; S.slides = []; S.speech = null; persist(); render();
+    };
+    persist();
+    if (goStep !== null) go(goStep); else render();
+  } else if (goStep !== null) go(goStep);
+  return { done, note: skipped.length ? 'Δεν έγιναν: ' + skipped.join(' · ') + '.' : '' };
+}
+async function chatSend(text) {
+  const ta = $('#chatIn'); const t = String(text !== undefined ? text : ta.value).trim();
+  if (!t || chatBusy) return;
+  ta.value = ''; ta.style.height = 'auto';
+  const m = chatMsgs(); m.push({ role: 'user', text: t }); chatUndoFn = null; chatBusy = true; chatRefresh();
+  try {
+    const r = await window.api.call('chat:send', { messages: m.map((x) => ({ role: x.role, text: x.text })), context: chatCtx() });
+    if (!r.ok) throw new Error(r.error);
+    const ap = applyChatActions(r.data.actions || []);
+    m.push({ role: 'bot', text: r.data.reply + (ap.note ? '\n\n' + ap.note : ''), done: ap.done, canUndo: ap.done.length > 0 });
+  } catch (e) {
+    m.push({ role: 'bot', text: '⚠ ' + friendly(e.message || e) });
+  }
+  chatBusy = false; while (m.length > 40) m.shift();
+  if (!document.body.classList.contains('lib')) persist();
+  chatRefresh();
+  if (!chatOpen) $('#chatDot').classList.remove('hidden');
+}
+
 /* ---------- Ρυθμίσεις ---------- */
 async function openSettings(msg) {
   settings = (await window.api.call('settings:get')).data || settings;
@@ -1081,6 +1193,7 @@ $('#btnHelp').onclick = () => {
   settings = (await window.api.call('settings:get')).data || settings;
   try { const fd = (await window.api.call('format:defaults')).data; if (fd) { FMT_DEF = fd.defaults; FMT_FONTS = fd.fonts; FMT_PAL = fd.palettes || FMT_PAL; FMT_COV = fd.covers || FMT_COV; } } catch {}
   document.body.style.zoom = settings.bigFont ? '1.2' : '1';
+  chatBuild();
   startScreen();
 })();
 async function startScreen() {
@@ -1094,7 +1207,7 @@ async function startScreen() {
 const workStatus = (m) => (m.built ? '<span class="tag ok">✅ Αρχεία έτοιμα</span>' : `<span class="tag">Βήμα ${m.step + 1} από ${STEPS.length} · ${STEPS[m.step] || ''}</span>`);
 async function showLibrary() {
   await flush();
-  document.body.classList.add('lib');
+  document.body.classList.add('lib'); chatRefresh();
   const list = (await window.api.call('works:list')).data || [];
   const old = (await window.api.call('projects:list')).data || [];
   const titleOf = (id) => { const m = list.find((x) => x.id === id); return m ? m.title : ''; };
