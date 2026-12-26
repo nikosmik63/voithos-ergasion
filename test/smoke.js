@@ -54,3 +54,12 @@ const { collectChecks } = require('../lib/common');
   if (b.length < 3 || g.length) { console.error('repeat check FAILED', b.length, g.length); process.exit(1); }
   console.log('repeat check ok', b.length);
 }
+
+// Προληπτικοί έλεγχοι: υπολείμματα AI, κομμένο κείμενο, ανύπαρκτος πίνακας
+{
+  const { hygieneChecks } = require('../lib/hygiene');
+  const r = hygieneChecks([{ heading: 'Α', text: 'Φυσικά! Ιδού το κείμενο.\n\nΟπως φαίνεται στον Πίνακα 2 οι αγρότες προτιμούν τα drones και η τεχνολογία βελτιώνει τα αποτελέσματα και η εκπαίδευση' }]);
+  const cats = r.map((x) => x.category);
+  if (!cats.includes('ΥΠΟΛΕΙΜΜΑ AI') || !cats.includes('ΚΟΜΜΕΝΟ ΚΕΙΜΕΝΟ') || !cats.includes('ΑΝΥΠΟΣΤΑΤΟ')) { console.error('hygiene check FAILED', cats); process.exit(1); }
+  console.log('hygiene check ok');
+}
