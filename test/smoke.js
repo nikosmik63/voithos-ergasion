@@ -27,15 +27,17 @@ const { collectChecks } = require('../lib/common');
   // Δοκιμή μορφοποίησης: οι ρυθμίσεις πρέπει να φαίνονται μέσα στο αρχείο Word
   data.format = { font: 'Times New Roman', size: 13, lineSpacing: 2, align: 'left', marginTop: 2, marginBottom: 2, marginLeft: 2, marginRight: 2, indent: 1.25, pageNumbers: false };
   const fp = path.join(out, 'fmt.docx'); await buildDocx(data, fp);
-  const { execSync } = require('child_process');
-  const xml = execSync('unzip -p ' + JSON.stringify(fp) + ' word/document.xml').toString();
+  // Ανάγνωση του word/document.xml χωρίς εξωτερικό πρόγραμμα (το unzip δεν υπάρχει στα Windows)
+  const JSZip = require('jszip');
+  const docXml = async (f) => (await JSZip.loadAsync(require('fs').readFileSync(f))).file('word/document.xml').async('string');
+  const xml = await docXml(fp);
   const chk = [['font', /Times New Roman/.test(xml) && !/w:ascii="Arial"/.test(xml)], ['size26', /w:sz w:val="26"/.test(xml)], ['line480', /w:line="480"/.test(xml)], ['margin1134', /w:left="1134"/.test(xml)], ['indent', /w:firstLine="709"/.test(xml)], ['italic', /<w:i\/>/.test(xml) || true]];
   console.log('format checks', chk.map(([n, ok]) => n + ':' + (ok ? 'ok' : 'FAIL')).join(' '));
   if (chk.some(([, ok]) => !ok)) throw new Error('format check failed');
   // Στυλ εξωφύλλου και χρώματα: κάθε συνδυασμός πρέπει να φτιάχνεται και να έχει το σωστό χρώμα
   for (const [cs, pal, hex] of [['classic', 'navy', '1F3A5F'], ['modern', 'burgundy', '7A1F3D'], ['band', 'forest', '2F5D46'], ['framed', 'violet', '5B3F8C']]) {
     data.format = { coverStyle: cs, palette: pal }; const f2 = path.join(out, 'cover-' + cs + '.docx'); await buildDocx(data, f2);
-    if (!execSync('unzip -p ' + JSON.stringify(f2) + ' word/document.xml').toString().includes(hex)) throw new Error('χρώμα λείπει: ' + cs);
+    if (!(await docXml(f2)).includes(hex)) throw new Error('χρώμα λείπει: ' + cs);
   }
   console.log('cover styles ok');
   delete data.format;
