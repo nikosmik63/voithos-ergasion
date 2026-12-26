@@ -4,7 +4,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const STEPS = ['Θέμα', 'Έρευνα', 'Περίγραμμα', 'Κείμενο', 'Φωτογραφίες', 'Αρχεία'];
 
 const freshState = () => ({
-  step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null, format: null, formatFor: '', formatFound: [], limits: {},
+  repeatLevel: 'normal', step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null, format: null, formatFor: '', formatFound: [], limits: {},
   notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null, workId: '', course: '', basedOn: '', simAck: '', briefTopics: [], briefSummary: [], chat: [], grade: null, gradeHist: [], history: []
 });
 let S = freshState();
@@ -314,7 +314,7 @@ async function saveProfile() {
 /* ---------- Βήμα 2: Έρευνα ---------- */
 function jobBase() {
   return { topic: S.topic, instructions: S.instructions, myNotes: S.myNotes, pages: S.pages, slideCount: S.slideCount, minutes: S.minutes,
-    profile: settings.profile || {}, courseNotes: S.courseNotes, notes: S.notes, sources: S.sources, title: S.title, sections: S.sections, format: getFmt(), limits: S.limits || {} };
+    profile: settings.profile || {}, courseNotes: S.courseNotes, notes: S.notes, sources: S.sources, title: S.title, sections: S.sections, format: getFmt(), limits: S.limits || {}, repeatLevel: S.repeatLevel || 'normal' };
 }
 async function doResearch(extra) {
   view.innerHTML = '<h1>Ψάχνω πηγές…</h1><p class="hint">Ψάχνω σε επιστημονικές βάσεις (OpenAlex, PubMed) και στο ίντερνετ, και ελέγχω ποιες πηγές είναι αξιόπιστες. Παίρνει περίπου ένα με δύο λεπτά.</p>';
@@ -555,6 +555,11 @@ async function secondOpinion() {
   } catch (e) { showErr(e); }
 }
 const SEV = { high: ['🔴', 'σοβαρό'], med: ['🟠', 'μέτριο'], low: ['⚪', 'μικρό'] };
+function repeatPanel() {
+  const lv = S.repeatLevel || 'normal';
+  return `<div class="row" style="align-items:center;gap:10px;margin:6px 0"><b>🔁 Επαναλήψεις</b> ${info('Στον τελικό έλεγχο το πρόγραμμα ψάχνει φράσεις που ξαναγυρνούν, προτάσεις που ξεκινούν συνέχεια με τα ίδια λόγια και παραγράφους που λένε το ίδιο με άλλα λόγια, και τις ξαναγράφει ή τις αφαιρεί. Αυστηρός = πιάνει και μικρές επαναλήψεις (περισσότερες αλλαγές).')}
+    <select id="repLvl" style="flex:0 0 auto;width:auto"><option value="loose" ${lv === 'loose' ? 'selected' : ''}>Χαλαρός</option><option value="normal" ${lv === 'normal' ? 'selected' : ''}>Κανονικός</option><option value="strict" ${lv === 'strict' ? 'selected' : ''}>Αυστηρός</option></select></div>`;
+}
 function reviewPanel() {
   const r = S.review;
   if (!r.length) return '<div class="card"><b>✅ Έλεγχος ποιότητας:</b> δεν βρέθηκαν σημαντικά προβλήματα. Διάβασε πάντως το κείμενο.<br><button class="sec small" id="reRev" style="margin-top:8px">🔍 Αυτόματος έλεγχος ξανά</button> <button class="sec small" id="op2" style="margin-top:8px">🔎 Δεύτερη γνώμη</button></div>';
@@ -754,6 +759,7 @@ function stepText(keepScroll) {
    ${formatPanel()}
    <div class="row" style="align-items:center;gap:10px"><div style="flex:1;min-width:260px">${counterHtml()}</div>${info('Το «Κάνε όλο το κείμενο πιο ανθρώπινο» ξαναγράφει το κείμενο πιο φυσικά και απλά, χωρίς μηχανικές φράσεις και με ποικιλία στο ρυθμό· τα νοήματα και οι πηγές μένουν ίδια. Το κουμπί «Διαφοροποίησε» ξαναγράφει κάθε παράγραφο με άλλες λέξεις και άλλη σειρά, κρατώντας το ίδιο νόημα, ώστε να μη μοιάζει με το αρχικό κείμενο. Το «Αναίρεση» γυρίζει την τελευταία αλλαγή που έκανες στο κείμενο (μέχρι 30 φορές).')}<button class="sec small" id="humanBtn" style="flex:0 0 auto">🧑 Κάνε όλο το κείμενο πιο ανθρώπινο</button><button class="sec small" id="differBtn" style="flex:0 0 auto">🔀 Διαφοροποίησε όλο το κείμενο</button><button class="sec small" id="undoBtn" style="flex:0 0 auto">↶ Αναίρεση</button></div>
    ${marks ? `<div class="warn">⚠ ${marks} σημεία περιμένουν έλεγχο.</div>` : ''}
+   ${repeatPanel()}
    ${S.review ? reviewPanel() : ''}
    ${rulesPanel()}
    ${coveragePanel()}
@@ -818,6 +824,7 @@ function stepText(keepScroll) {
       S.review.splice(+b.dataset.fx, 1); S.slides = []; S.speech = null; persist(); stepText(true); status('Διορθώθηκε το σημείο. Πάτα «Αυτόματος έλεγχος ξανά» για νέο έλεγχο.'); } catch (e) { showErr(e); }
   });
   if ($('#fixSel')) $('#fixSel').onclick = fixSelected;
+  if ($('#repLvl')) $('#repLvl').onchange = (e) => { S.repeatLevel = e.target.value; persist(); };
   if ($('#reRev')) $('#reRev').onclick = async () => { await polish(); };
   if ($('#op2')) $('#op2').onclick = secondOpinion;
   if ($('#gradeRun')) $('#gradeRun').onclick = gradeRun;

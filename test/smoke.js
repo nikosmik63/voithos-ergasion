@@ -42,3 +42,15 @@ const { collectChecks } = require('../lib/common');
   console.log('pptx', await buildPptx(data, path.join(out, 't.pptx')));
   console.log('checks', collectChecks(sections));
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
+
+// Έλεγχος επαναλήψεων: το κείμενο με επαναλήψεις πιάνεται, το φυσιολογικό όχι
+{
+  const { localChecks } = require('../lib/checks');
+  const rep = (a) => a.filter((x) => x.category === 'ΕΠΑΝΑΛΗΨΗ');
+  const bad = [{ heading: 'Α', text: 'Η χρήση των drones αυξάνεται συνεχώς [1]. Επιπλέον, οι αγρότες ενδιαφέρονται για το κόστος. Επιπλέον, η τεχνολογία βελτιώνει την ακρίβεια του ψεκασμού. Επιπλέον, οι νέοι αγρότες υιοθετούν καινοτομίες.' },
+    { heading: 'Β', text: 'Στο πλαίσιο της σύγχρονης γεωργίας ακριβείας τα drones μειώνουν το κόστος [2]. Στο πλαίσιο της σύγχρονης γεωργίας ακριβείας απαιτείται εκπαίδευση. Στο πλαίσιο της σύγχρονης γεωργίας ακριβείας υπάρχουν κίνδυνοι.' }];
+  const good = [{ heading: 'Α', text: 'Η μελισσοκομία στην Κρήτη συνδέεται με το θυμάρι των βουνών [1]. Η ξηρασία μειώνει τις αποδόσεις των κυψελών και οι παραγωγοί αναζητούν νέες περιοχές.' }];
+  const b = rep(localChecks(bad, 2, {}, { level: 'normal', title: 'Drones' })), g = rep(localChecks(good, 1, {}, { level: 'strict', title: 'Μελισσοκομία' }));
+  if (b.length < 3 || g.length) { console.error('repeat check FAILED', b.length, g.length); process.exit(1); }
+  console.log('repeat check ok', b.length);
+}

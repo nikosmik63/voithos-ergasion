@@ -131,7 +131,7 @@ ipcMain.handle('outline', wrap((job) => pipeline.outline(loadSettings(), job, pr
 ipcMain.handle('section', wrap((p) => pipeline.section(loadSettings(), p.job, p.idx, progress)));
 ipcMain.handle('review', wrap(async (job) => {
   progress('Τοπικός έλεγχος: υπερβολές, κλισέ, επαναλήψεις και παραπομπές χωρίς πηγή');
-  const local = localChecks(job.sections, (job.sources || []).filter((s) => s.use).length, job.limits);
+  const local = localChecks(job.sections, (job.sources || []).filter((s) => s.use).length, job.limits, { level: job.repeatLevel, title: job.title });
   progress(`Διασταύρωση του κειμένου με ${(job.sources || []).filter((s) => s.use).length} πηγές και τις σημειώσεις έρευνας`);
   let ai = [];
   try { ai = await pipeline.review(loadSettings(), job, progress); } catch (e) { local.push({ sectionIndex: 0, category: 'ΕΛΕΓΧΟΣ', quote: '', problem: 'Ο αυτόματος έλεγχος AI δεν ολοκληρώθηκε: ' + e.message, fix: 'Ξαναπάτα «Έλεγχος ποιότητας» αργότερα.', source: 'local' }); }
