@@ -65,3 +65,15 @@ const { collectChecks } = require('../lib/common');
   if (!cats.includes('ΥΠΟΛΕΙΜΜΑ AI') || !cats.includes('ΚΟΜΜΕΝΟ ΚΕΙΜΕΝΟ') || !cats.includes('ΑΝΥΠΟΣΤΑΤΟ')) { console.error('hygiene check FAILED', cats); process.exit(1); }
   console.log('hygiene check ok');
 }
+
+// Ερωτήσεις από τις οδηγίες, έκταση, χαλασμένες λέξεις
+(() => {
+  const q = require('../lib/questions'); const { hygieneChecks } = require('../lib/hygiene');
+  const ins = 'Οδηγίες. 1.Ποια είναι η πρώτη ερώτηση εδώ;\n\n2.Τι είναι η δεύτερη ερώτηση εδώ;\n\nΗ εργασία να είναι 4–6 σελίδες.';
+  const bad = (m) => { console.error('questions FAILED: ' + m); process.exit(1); };
+  if (q.extractQuestions(ins).length !== 2) bad('extract');
+  if (q.extractQuestions('Γράψε για 1. ένα θέμα').length !== 0) bad('false positive');
+  if (q.localPages(ins) !== 5) bad('pages');
+  if (!hygieneChecks([{ heading: 'Α', text: 'Η διάρκεια καθόלך του χρόνου είναι μεγάλη.' }], { sources: [] }).some((x) => x.category === 'ΓΛΩΣΣΑ' && x.quote === 'καθόלך')) bad('foreign script');
+  console.log('questions ok');
+})();

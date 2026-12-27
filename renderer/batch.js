@@ -73,6 +73,7 @@ async function batchOne(it) {
   Object.assign(S, BQ.opts, { topic: it.topic, instructions: [BQ.common, it.ins].filter(Boolean).join('\n'), polishMode: BQ.mode, imagesAuto: true });
   it.workId = S.workId; await flush();
   const stage = (t) => batchDraw(`Τώρα: «${it.topic}» — ${t}`);
+  stage('οδηγίες'); await autoBrief();
   stage('έρευνα'); await researchCore();
   stage('περίγραμμα'); await outlineCore(); try { await formatCore(); } catch {}
   let n = 0; stage('γράφω το κείμενο');

@@ -979,11 +979,16 @@ function autoView(done, failed) {
     <div class="card">${AUTO.map((t, i) => `<div style="margin:8px 0;font-size:18px">${i < done ? '✅' : i === done ? (failed ? '❌' : '⏳') : '◻️'} ${t}${i === 2 && i === done && S.sections.length ? ' <small>(' + S.sections.filter((s) => s.text).length + '/' + S.sections.length + ')</small>' : ''}</div>`).join('')}</div>`;
 }
 function pvForceShow() { document.body.classList.remove('nosplit'); pvPrev = null; pvSchedule(); }
+// Διαβάζει αυτόματα τις οδηγίες (σελίδες, μορφοποίηση) αν δεν το έχει κάνει ο χρήστης
+async function autoBrief() {
+  if (!String(S.instructions || '').trim() || (S.briefSummary || []).length) return;
+  try { const r = await call('brief:extract', { text: S.instructions }, 'Διαβάζω τις οδηγίες του εκπαιδευτή…'); applyBrief({ ...r, instructions: S.instructions }); persist(); } catch {}
+}
 async function autoRun() {
   let stage = 0; inAuto = true; pvForceShow();
   try {
     S.notes = ''; S.sources = []; S.maxStep = 0; S.imagesAuto = true;
-    autoView(0); await researchCore(); persist();
+    autoView(0); await autoBrief(); await researchCore(); persist();
     stage = 1; autoView(1); await outlineCore(); try { await formatCore(); } catch {}
     stage = 2; stageT0 = 0; autoView(2);
     await parallel(S.sections.map((_, i) => i), PAR, async (i) => { await writeSection(i); autoView(2); });
@@ -1473,7 +1478,9 @@ async function chatSend(text) {
     const r = await window.api.call('chat:send', { messages: m.map((x) => ({ role: x.role, text: x.text })), context: chatCtx() });
     if (!r.ok) throw new Error(r.error);
     histSrc = 'το τσατ'; const ap = applyChatActions(r.data.actions || []);
-    m.push({ role: 'bot', text: r.data.reply + (ap.note ? '\n\n' + ap.note : ''), done: ap.done, canUndo: ap.done.length > 0 });
+    const asked = (r.data.actions || []).length > 0;
+    const reply = asked && !ap.done.length ? 'Δεν κατάφερα να το εφαρμόσω, οπότε δεν άλλαξε τίποτα.' + (ap.note ? '\n\n' + ap.note : '') + '\n\nΑν θέλεις να αλλάξεις τις ενότητες, πήγαινε στο βήμα «Περίγραμμα» και φτιάξε το ξανά.' : r.data.reply + (ap.note ? '\n\n' + ap.note : '');
+    m.push({ role: 'bot', text: reply, done: ap.done, canUndo: ap.done.length > 0 });
   } catch (e) {
     m.push({ role: 'bot', text: '⚠ ' + friendly(e.message || e) });
   }
