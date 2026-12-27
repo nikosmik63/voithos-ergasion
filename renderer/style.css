@@ -164,16 +164,15 @@ body.lib #btnPreview{display:none}
 .sheet figcaption{font-size:.8em;font-style:italic}
 .sheet .need{background:#ffe97a}
 .pvempty{color:#9a978c;font-style:italic}
-.chg{animation:chgf 3.5s ease-out;border-left:4px solid #4a7c59;padding-left:8px;margin-left:-12px}
-@keyframes chgf{0%{background:#cfeccf}70%{background:#e4f5e4}100%{background:transparent}}
+.chg{animation:chgf 3.5s ease-out;border-left:4px solid #2563eb;padding-left:8px;margin-left:-12px}
 .pvbadge{position:sticky;top:0;z-index:2;display:inline-block;background:#4a7c59;color:#fff;font-size:12px;padding:2px 10px;border-radius:10px;margin:0 0 8px}
 
 /* Παρακολούθηση αλλαγών (ιδέα από Word «Track Changes», Google Docs «Suggesting», Notion AI diff) */
-.sheet ins{background:#d5f0d5;color:#14532d;text-decoration:underline;text-decoration-color:#4a7c59}
-.sheet del{background:#fbd9d9;color:#8a1c1c;text-decoration:line-through}
-.sheet .tins{border-left:4px solid #4a7c59;background:#eef9ee;padding-left:8px;margin-left:-12px}
-.sheet .tdel{border-left:4px solid #c0392b;background:#fdecec;padding-left:8px;margin-left:-12px;text-decoration:line-through;color:#8a1c1c}
-.sheet .tmod{border-left:4px solid #d9a400;padding-left:8px;margin-left:-12px}
+.sheet ins{background:#dbeafe;color:#1d4ed8;text-decoration:underline;text-decoration-color:#2563eb}
+.sheet del{background:#eef2fb;color:#6b7fa8;text-decoration:line-through}
+.sheet .tins{border-left:4px solid #2563eb;background:#eff6ff;padding-left:8px;margin-left:-12px}
+.sheet .tdel{border-left:4px solid #93a8d8;background:#f3f6fc;padding-left:8px;margin-left:-12px;text-decoration:line-through;color:#6b7fa8}
+.sheet .tmod{border-left:4px solid #2563eb;padding-left:8px;margin-left:-12px}
 .sheet ul.one,.sheet ol.one{margin-bottom:0}
 .trk{display:flex;justify-content:space-between;align-items:center;gap:8px;font-family:"Segoe UI",Arial,sans-serif;font-size:12.5px;background:#fff8dc;border:1px solid #ecd98a;border-radius:8px;padding:4px 10px;margin:-.3em 0 .8em;position:sticky;top:0;z-index:2}
 .trk .ad{color:#14532d}.trk .dl{color:#8a1c1c}
@@ -209,3 +208,16 @@ body.lib #btnPreview{display:none}
 #bqBox{position:fixed;inset:0;background:rgba(20,24,40,.82);z-index:9000;display:flex;align-items:center;justify-content:center}
 .bqCard{background:var(--card,#fff);color:inherit;border-radius:14px;padding:22px 26px;width:min(720px,92vw);max-height:88vh;overflow:auto}
 .bqRow{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(128,128,128,.25)}
+
+#pvLive{display:none;flex-wrap:wrap;gap:6px;padding:6px 14px;background:#eff6ff;border-bottom:1px solid #bfdbfe;font-size:12.5px}
+#pvLive.on{display:flex}
+#pvLive .lv{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #93c5fd;color:#1d4ed8;border-radius:12px;padding:2px 10px}
+#pvLive .lv i{width:8px;height:8px;border-radius:50%;background:#2563eb;animation:lvp 1s ease-in-out infinite}
+@keyframes lvp{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1.2)}}
+.sheet h1.pvh.working{box-shadow:inset 4px 0 0 #2563eb;background:linear-gradient(90deg,#eff6ff,transparent);padding-left:8px}
+.sheet .wk{font:600 11px "Segoe UI",Arial,sans-serif;color:#1d4ed8;margin-left:8px;animation:lvp 1.2s ease-in-out infinite;white-space:nowrap}
+@keyframes chgf{0%{background:#bfdbfe}100%{background:transparent}}
+#bqBox.mini{inset:auto 14px 14px auto;background:none;width:auto;height:auto;pointer-events:none;align-items:flex-end;justify-content:flex-end}
+#bqBox.mini .bqCard{width:340px;max-height:46vh;padding:12px 16px;box-shadow:0 8px 30px rgba(0,0,0,.35);pointer-events:auto;border:2px solid #2563eb}
+#bqBox.mini h1{font-size:16px;margin:0 0 4px}
+#bqShield{position:fixed;inset:0;z-index:8999;background:transparent}

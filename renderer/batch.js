@@ -46,24 +46,26 @@ const bsave = () => { try { window.api.call('batch:save', BQ); } catch {} };
 
 function batchBox() {
   let b = $('#bqBox');
-  if (!b) { b = document.createElement('div'); b.id = 'bqBox'; document.body.appendChild(b); }
+  if (!b) { const sh = document.createElement('div'); sh.id = 'bqShield'; document.body.appendChild(sh); b = document.createElement('div'); b.id = 'bqBox'; document.body.appendChild(b); }
   return b;
 }
 function batchDraw(msg, finished) {
-  const b = batchBox(); const done = BQ.items.filter((x) => x.state === 'done').length;
+  const b = batchBox(); b.dataset.msg = msg || ''; const done = BQ.items.filter((x) => x.state === 'done').length;
   const el = (Date.now() - (BQ.runStart || BQ.created)) / 1000;
+  b.classList.toggle('mini', !!BQ.mini && !finished);
   b.innerHTML = `<div class="bqCard"><h1>🌙 Βραδινή ουρά</h1>
     <p class="hint">${finished ? 'Τελείωσε.' : msg || ''}</p>
     <div>${BQ.items.map((x, i) => `<div class="bqRow"><span>${i + 1}. ${esc(x.topic)}</span><b>${BSTATE[x.state] || ''}${x.state === 'done' ? ' · ' + bfmt(x.secs || 0) : ''}${x.state === 'fail' ? ' · ' + esc((x.err || '').slice(0, 80)) : ''}</b></div>`).join('')}</div>
     <p class="hint">Έτοιμα ${done} από ${BQ.items.length} · συνολικός χρόνος ${bfmt(el)}</p>
     <div class="row">${finished
       ? `<button id="bqOpenRep">📄 Άνοιγμα αναφοράς</button><button class="sec" id="bqOpenDir">📁 Φάκελος εργασιών</button><button class="sec" id="bqClose">Κλείσιμο</button>`
-      : `<button class="sec" id="bqStop">⏹ Σταμάτα μετά το τρέχον θέμα</button>`}</div></div>`;
+      : `<button class="sec" id="bqLive">${BQ.mini ? '⬆ Μεγάλη όψη' : '👁 Δες ζωντανά το κείμενο'}</button><button class="sec" id="bqStop">⏹ Σταμάτα μετά το τρέχον θέμα</button>`}</div></div>`;
   if (finished) {
-    $('#bqClose').onclick = () => { b.remove(); render(); };
+    $('#bqClose').onclick = () => { b.remove(); const sh = $('#bqShield'); if (sh) sh.remove(); render(); };
     $('#bqOpenRep').onclick = () => BQ.report && window.api.call('open:file', { file: BQ.report });
     $('#bqOpenDir').onclick = () => { const f = (BQ.items.find((x) => x.folder) || {}).folder; if (f) window.api.call('open:folder', { folder: f }); };
-  } else $('#bqStop').onclick = () => { BQ.stop = true; $('#bqStop').disabled = true; $('#bqStop').textContent = 'Θα σταματήσει μόλις τελειώσει το τρέχον θέμα…'; };
+  } else { $('#bqLive').onclick = () => { BQ.mini = !BQ.mini; pvForceShow(); batchDraw(msg); }; }
+  if (!finished) $('#bqStop').onclick = () => { BQ.stop = true; $('#bqStop').disabled = true; $('#bqStop').textContent = 'Θα σταματήσει μόλις τελειώσει το τρέχον θέμα…'; };
 }
 
 async function batchOne(it) {
@@ -83,7 +85,7 @@ async function batchOne(it) {
 }
 
 async function batchRun() {
-  inBatch = true; inAuto = true; BQ.runStart = Date.now(); bsave();
+  inBatch = true; inAuto = true; BQ.runStart = Date.now(); bsave(); pvForceShow();
   window.api.call('awake', true);
   try {
     while (BQ.startAt && Date.now() < BQ.startAt && !BQ.stop) {

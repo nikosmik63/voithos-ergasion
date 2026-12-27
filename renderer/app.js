@@ -39,6 +39,17 @@ let funTimer = null, funIdx = Math.floor(Math.random() * FUNNY.length);
 function funStart() { const el = $('#funny'); const next = () => { funIdx = (funIdx + 1 + Math.floor(Math.random() * 3)) % FUNNY.length; if (el) el.textContent = FUNNY[funIdx]; }; next(); clearInterval(funTimer); funTimer = setInterval(next, 6000); }
 function funStop() { clearInterval(funTimer); const el = $('#funny'); if (el) el.textContent = ''; }
 
+// Ζωντανή εικόνα: τι δουλεύει η εφαρμογή αυτή τη στιγμή (εμφανίζεται στην προεπισκόπηση)
+const LIVE = new Map(); let liveSeq = 0, pvFollow = false;
+const LIVE_SEC = { section: '✍️ Γράφω', fixSection: '🔧 Διορθώνω', rewrite: '✍️ Ξαναγράφω', 'text:continue': '✍️ Συνεχίζω', fillSection: '✍️ Γράφω' };
+const LIVE_ALL = { research: '🔎 Ψάχνω πηγές', outline: '🧩 Φτιάχνω το περίγραμμα', review: '🔍 Ελέγχω όλο το κείμενο', slides: '🖼 Φτιάχνω τις διαφάνειες', speech: '🎤 Γράφω την παρουσίαση', build: '📦 Φτιάχνω τα αρχεία', coverage: '📋 Ελέγχω την κάλυψη', 'grade:estimate': '🎓 Εκτιμώ τον βαθμό', 'format:fromInstructions': '🎨 Διαβάζω τη μορφοποίηση', 'source:find': '📚 Βρίσκω πηγή', 'images:search': '🖼 Ψάχνω φωτογραφίες', diagram: '📈 Φτιάχνω σχεδιάγραμμα' };
+function liveStart(name, pl) {
+  const sec = LIVE_SEC[name]; const label = sec || LIVE_ALL[name]; if (!label) return 0;
+  const k = ++liveSeq; const idx = sec && pl && Number.isInteger(+pl.idx) ? +pl.idx : null;
+  LIVE.set(k, { label, idx }); if (idx !== null) pvFollow = true; if (typeof pvSchedule === 'function') pvSchedule(); return k;
+}
+function liveEnd(k) { if (k) { LIVE.delete(k); if (typeof pvSchedule === 'function') pvSchedule(); } }
+
 let depth = 0, tOuter = 0;
 async function call(name, payload, msg) {
   window.api.call('awake', true);
@@ -50,12 +61,13 @@ async function call(name, payload, msg) {
   }
   depth++;
   if (msg) log(msg);
+  const lk = liveStart(name, payload);
   try {
     const r = await window.api.call(name, payload);
     if (!r.ok) throw new Error(r.error);
     return r.data;
   } finally {
-    window.api.call('awake', false); depth--;
+    liveEnd(lk); window.api.call('awake', false); depth--;
     if (depth === 0) {
       S.workMs = (S.workMs || 0) + (Date.now() - tOuter); busy = false; $('#spinner').classList.add('hidden'); document.body.classList.remove('busy'); funStop(); status('Έτοιμο, μπορείς να συνεχίσεις'); document.title = 'Βοηθός Εργασιών';
       document.querySelectorAll('button:not(#aToggle):not(.chatx)').forEach((b) => { b.disabled = b.dataset.was === '1'; });
@@ -966,8 +978,9 @@ function autoView(done, failed) {
   view.innerHTML = `<h1>Δουλεύω για την εργασία σου…</h1><p class="hint">Στάδιο ${Math.min(done + 1, AUTO.length)} από ${AUTO.length}${eta}. Μπορείς να αφήσεις το παράθυρο ανοιχτό· κάτω φαίνεται αναλυτικά τι κάνω.</p>
     <div class="card">${AUTO.map((t, i) => `<div style="margin:8px 0;font-size:18px">${i < done ? '✅' : i === done ? (failed ? '❌' : '⏳') : '◻️'} ${t}${i === 2 && i === done && S.sections.length ? ' <small>(' + S.sections.filter((s) => s.text).length + '/' + S.sections.length + ')</small>' : ''}</div>`).join('')}</div>`;
 }
+function pvForceShow() { document.body.classList.remove('nosplit'); pvPrev = null; pvSchedule(); }
 async function autoRun() {
-  let stage = 0; inAuto = true;
+  let stage = 0; inAuto = true; pvForceShow();
   try {
     S.notes = ''; S.sources = []; S.maxStep = 0; S.imagesAuto = true;
     autoView(0); await researchCore(); persist();
@@ -1171,8 +1184,18 @@ function pvReject(i) {
   histAdd({ k: 'reject', s: i }); S.sections[i].text = tr.orig; pvLast[i] = tr.orig; delete pvTrk[i]; S.slides = []; S.speech = null; persist();
   if (S.step === 3) stepText(true); pvRender();
 }
+function pvLiveBar() {
+  let el = $('#pvLive');
+  if (!el) { const h = document.querySelector('.pvhead'); if (!h) return; el = document.createElement('div'); el.id = 'pvLive'; h.insertAdjacentElement('afterend', el); }
+  const items = [...LIVE.values()];
+  el.classList.toggle('on', items.length > 0);
+  el.innerHTML = items.slice(0, 6).map((x) => `<span class="lv"><i></i>${x.label}${x.idx !== null && S.sections[x.idx] ? ' · ενότητα ' + (x.idx + 1) + ' «' + esc((S.sections[x.idx].heading || '').slice(0, 34)) + '»' : ''}</span>`).join('') + (items.length > 6 ? `<span class="lv">+${items.length - 6} ακόμη</span>` : '');
+}
 async function pvRender() {
   const root = $('#pvPage'); if (!root || document.body.classList.contains('lib')) return;
+  pvLiveBar();
+  const liveSecs = new Set([...LIVE.values()].filter((x) => x.idx !== null).map((x) => x.idx));
+  const wkb = (i) => (liveSecs.has(i) ? ' <span class="wk">● δουλεύω εδώ</span>' : '');
   const moved = pvTrack();
   const visible = !document.body.classList.contains('nosplit') && $('#preview').offsetParent;
   if (!visible) { if (moved) pvToast(moved); return; }
@@ -1222,15 +1245,16 @@ async function pvRender() {
       const old = prev && prev[i] ? new Set(prev[i]) : null; const hSame = prev && prev['h' + i] === s.heading;
       html = bl.map((b, k) => blockHtml(b, old && !old.has(b.key) ? ' chg' : '') + (im && k === half ? fig : '')).join('');
       if (!bl.length && im) html = fig;
-      return `<h1 class="pvh${prev && !hSame ? ' chg' : ''}" style="color:${hc};font-size:${f.size + 4}pt;border-bottom:1px solid ${hc}">${i + 1}. ${esc(s.heading)}</h1>${html || '<p class="pvempty">(η ενότητα δεν έχει γραφτεί ακόμα)</p>'}<div style="height:14pt"></div>`;
+      return `<h1 class="pvh${prev && !hSame ? ' chg' : ''}${liveSecs.has(i) ? ' working' : ''}" style="color:${hc};font-size:${f.size + 4}pt;border-bottom:1px solid ${hc}">${i + 1}. ${esc(s.heading)}${wkb(i)}</h1>${html || '<p class="pvempty">(η ενότητα δεν έχει γραφτεί ακόμα)</p>'}<div style="height:14pt"></div>`;
     }
-    return `<h1 class="pvh" style="color:${hc};font-size:${f.size + 4}pt;border-bottom:1px solid ${hc}">${i + 1}. ${esc(s.heading)}</h1>${bar}${html}${fig}<div style="height:14pt"></div>`;
+    return `<h1 class="pvh${liveSecs.has(i) ? ' working' : ''}" style="color:${hc};font-size:${f.size + 4}pt;border-bottom:1px solid ${hc}">${i + 1}. ${esc(s.heading)}${wkb(i)}</h1>${bar}${html}${fig}<div style="height:14pt"></div>`;
   }).join('');
   const bodySheet = secs.length ? `<div class="sheet" style="${base}${padS}min-height:1000px">${body}</div>` : `<div class="sheet" style="${base}${padS}min-height:400px"><p class="pvempty">Εδώ θα εμφανίζεται η εργασία σου καθώς γράφεται. Κάθε αλλαγή φαίνεται αμέσως: τα νέα με πράσινο, τα σβησμένα με κόκκινο.</p></div>`;
   const keep = $('#pvScroll').scrollTop;
   root.innerHTML = cover + bodySheet;
   const w = $('#pvScroll').clientWidth - 32, z = Math.min(1, w / 794); root.style.transform = `scale(${z})`; root.style.marginBottom = `${-(1 - z) * root.offsetHeight}px`;
   $('#pvScroll').scrollTop = keep;
+  if (pvFollow) { pvFollow = false; const w = root.querySelector('h1.pvh.working'); if (w) w.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   root.querySelectorAll('[data-pa]').forEach((b) => b.onclick = () => pvAccept(+b.dataset.pa));
   root.querySelectorAll('[data-pr]').forEach((b) => b.onclick = () => pvReject(+b.dataset.pr));
   const wpp = Math.max(150, Math.round(520 * (1.5 / f.lineSpacing) * Math.pow(12 / f.size, 2)));
