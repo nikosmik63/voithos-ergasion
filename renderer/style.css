@@ -206,3 +206,6 @@ body.lib #btnPreview{display:none}
 #pgBox .pgfoot{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #pgBox #pgHint{color:#8a7d6e;font-size:12px;flex:1}
 #pgBox .pgstop{padding:4px 10px;font-size:12.5px;flex:0 0 auto}
+#bqBox{position:fixed;inset:0;background:rgba(20,24,40,.82);z-index:9000;display:flex;align-items:center;justify-content:center}
+.bqCard{background:var(--card,#fff);color:inherit;border-radius:14px;padding:22px 26px;width:min(720px,92vw);max-height:88vh;overflow:auto}
+.bqRow{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(128,128,128,.25)}

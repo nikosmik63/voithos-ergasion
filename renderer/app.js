@@ -220,6 +220,7 @@ function stepTopic() {
   const p = settings.profile || {};
   view.innerHTML = `
   <div class="card"><b>📂 Έχεις ήδη έτοιμο έγγραφο;</b>${info('Αν έχεις γράψει ήδη μια εργασία (σε Word, PDF ή απλό κείμενο), την ανοίγεις εδώ. Το πρόγραμμα την χωρίζει σε ενότητες και μπορείς να την διορθώσεις, να αλλάξεις τη μορφή της (γραμματοσειρά, διάστιχο) ή να την ξαναγράψεις με άλλα λόγια. Δεν θα γραφτεί νέα εργασία.')} <span class="hint">Άνοιξέ το (docx, pdf, txt) για να το επεξεργαστείς, να αλλάξεις τη μορφοποίησή του ή να το διαφοροποιήσεις, χωρίς να γραφτεί εργασία από την αρχή.</span><br><button class="sec" id="openDoc" style="margin-top:8px">Άνοιγμα έτοιμου εγγράφου…</button></div>
+  <div class="card"><b>🌙 Έχεις πολλές εργασίες;</b> ${info('Γράφεις όλα τα θέματα μαζί και η εφαρμογή τα κάνει ένα-ένα μόνη της, ακόμα και το βράδυ. Το πρωί βρίσκεις τα αρχεία όλων έτοιμα, μαζί με μια αναφορά.')}<div style="margin-top:6px"><button class="sec" id="batchOpen">🌙 Βραδινή ουρά: πολλά θέματα μαζί</button></div></div>
   <h1>Τι εργασία έχεις να κάνεις;</h1>
   <p class="hint">Γράψε το θέμα και ό,τι σου είπε ο εκπαιδευτής. Όσο πιο αναλυτικά, τόσο καλύτερο το αποτέλεσμα.</p>
   <div class="card"><b>📎 Έχεις το έγγραφο του καθηγητή;</b>${info('Αν ο καθηγητής σου έδωσε αρχείο Word ή PDF με το θέμα ή τις οδηγίες, πάτησε το κουμπί και διάλεξέ το. Η εφαρμογή το διαβάζει, βρίσκει μόνη της τα θέματα (αν δίνει παραπάνω από ένα, διαλέγεις εσύ), τις οδηγίες, τον αριθμό σελίδων, το όριο λέξεων και τη μορφοποίηση, και τα συμπληρώνει παρακάτω.')}<br><button class="sec" id="briefBtn" style="margin-top:8px">Φόρτωσε το έγγραφο του καθηγητή…</button></div>
@@ -285,6 +286,7 @@ function stepTopic() {
   $('#cnAdd').onclick = async () => { const r = await window.api.call('notes:pick'); if (r.ok && r.data.length) { S.courseNotes.push(...r.data); persist(); drawCN(); } };
   const showLogo = async () => { pvLogo = undefined; pvSchedule(); const d = (await window.api.call('logo:get')).data; $('#logoPrev').style.display = d ? '' : 'none'; if (d) { $('#logoPrev').src = d; $('#logoTxt').textContent = ''; } };
   showLogo();
+  if ($('#batchOpen')) $('#batchOpen').onclick = () => batchView();
   $('#logoBtn').onclick = async () => { const r = await window.api.call('logo:pick'); if (r.ok && r.data) showLogo(); };
   const validate = async () => {
     if (!(await window.api.call('logo:get')).data) { showErr(new Error('Διάλεξε πρώτα το λογότυπο της σχολής.')); return false; }
@@ -951,6 +953,7 @@ function drawGrid(i, list) {
 const AUTO = ['Έρευνα σε επιστημονικές βάσεις και στο ίντερνετ', 'Περίγραμμα', 'Κείμενο', 'Έλεγχος ποιότητας', 'Φωτογραφίες και σχεδιαγράμματα'];
 let stageT0 = 0;
 function autoView(done, failed) {
+  if (typeof inBatch !== 'undefined' && inBatch) return;
   renderNav();
   let eta = '';
   if (done === 2 && S.sections.length) {
@@ -1003,9 +1006,7 @@ function prechecks() {
   if (!S.review) w.push('Δεν έχει γίνει έλεγχος ποιότητας (βήμα 4).');
   return w.length ? '<div class="warn"><b>Πριν συνεχίσεις:</b><ul style="margin:6px 0 0 18px">' + w.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '';
 }
-async function buildFiles() {
-  const out = $('#out'); out.innerHTML = '';
-  try {
+async function buildCore() {
     if (S.wantPpt && !S.slides.length) {
       S.slides = await call('slides', jobBase(), 'Φτιάχνω τις διαφάνειες…');
       S.slides.forEach((s) => { s.showImage = s.sectionIndex >= 0 && !!S.chosenImages[s.sectionIndex]; });
@@ -1018,6 +1019,12 @@ async function buildFiles() {
     }
     const r = await call('build', { ...jobBase(), wantWord: S.wantWord, wantPpt: S.wantPpt, wantPdf: S.wantPdf, wantGlossary: S.wantGlossary, speech: S.speech, slides: S.slides, chosenImages: S.chosenImages, folder: S.folder, state: { ...S, result: null } }, 'Φτιάχνω τα αρχεία…');
     S.result = r; S.folder = r.folder; persist();
+    return r;
+}
+async function buildFiles() {
+  const out = $('#out'); out.innerHTML = '';
+  try {
+    const r = await buildCore();
     const mins = Math.max(1, Math.round((S.workMs || 0) / 60000));
     const nTot = (r.kinds ? r.kinds.scholar + r.kinds.web : r.nSources) || 0;
     const open = (f) => `<button class="sec small" data-of="${esc(f)}" style="flex:0 0 auto">Άνοιγμα</button>`;
@@ -1577,7 +1584,7 @@ $('#btnHelp').onclick = () => {
   try { const fd = (await window.api.call('format:defaults')).data; if (fd) { FMT_DEF = fd.defaults; FMT_FONTS = fd.fonts; FMT_PAL = fd.palettes || FMT_PAL; FMT_COV = fd.covers || FMT_COV; } } catch {}
   document.body.style.zoom = settings.bigFont ? '1.2' : '1';
   chatBuild();
-  startScreen();
+  startScreen().then(() => { try { batchResume(); } catch {} });
 })();
 async function startScreen() {
   const list = (await window.api.call('works:list')).data || [];

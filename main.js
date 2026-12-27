@@ -215,6 +215,16 @@ ipcMain.handle('draft:clear', wrap(() => { try { fs.unlinkSync(userFile('draft.j
 
 const ROOT = () => path.join(app.getPath('documents'), 'Εργασίες ΣΑΕΚ');
 
+// Βραδινή ουρά: η κατάσταση σώζεται σε αρχείο ώστε να συνεχίσει αν κλείσει η εφαρμογή
+ipcMain.handle('batch:save', wrap((q) => { fs.writeFileSync(userFile('batch.json'), JSON.stringify(q)); return true; }));
+ipcMain.handle('batch:load', wrap(() => { try { return JSON.parse(fs.readFileSync(userFile('batch.json'), 'utf8')); } catch { return null; } }));
+ipcMain.handle('batch:clear', wrap(() => { try { fs.unlinkSync(userFile('batch.json')); } catch {} return true; }));
+ipcMain.handle('batch:report', wrap((p) => {
+  fs.mkdirSync(ROOT(), { recursive: true });
+  const f = path.join(ROOT(), 'Αναφορά βραδινής ουράς ' + new Date().toISOString().slice(0, 10) + '.md');
+  fs.writeFileSync(f, String(p.text || ''), 'utf8'); return f;
+}));
+
 function readLogo() {
   const s = loadSettings();
   if (!s.logoFile) return null;
