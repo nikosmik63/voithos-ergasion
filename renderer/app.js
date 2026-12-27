@@ -1424,21 +1424,34 @@ function chatRefresh() {
 }
 let chatUndoFn = null;
 function chatUndoNow() { if (!chatUndoFn) return; const f = chatUndoFn; chatUndoFn = null; f(); const m = chatMsgs(); m.push({ role: 'bot', text: 'Αναιρέθηκε η τελευταία αλλαγή.' }); persist(); chatRefresh(); }
-function applyChatActions(actions) {
+// Αλλαγή σειράς/προσθήκη/διαγραφή ενοτήτων: οι εικόνες και τα υπόλοιπα ακολουθούν τις ενότητες
+function reindexSections(order) { // order[newPos] = παλιά θέση ή -1 για νέα
+  const imgs = {}; order.forEach((o, n) => { if (o >= 0 && S.chosenImages[o]) imgs[n] = S.chosenImages[o]; });
+  S.chosenImages = imgs;
+  Object.keys(imgCache).forEach((k) => delete imgCache[k]);
+  S.review = null; S.coverage = null; S.slides = []; S.speech = null; S.draft0 = null; pvWork = null;
+}
+async function applyChatActions(actions) {
   const done = []; if (!actions.length) return { done };
   if (document.body.classList.contains('lib')) return { done, note: 'Άνοιξε πρώτα μια εργασία για να την αλλάξω.' };
   if (busy) return { done, note: 'Τώρα τρέχει μια λειτουργία. Ξαναζήτησέ το όταν τελειώσει για να το εφαρμόσω.' };
-  const before = { texts: S.sections.map((x) => x.text || ''), format: S.format ? { ...S.format } : null, title: S.title, step: S.step };
-  let changed = false, goStep = null; const skipped = [];
+  const before = { texts: S.sections.map((x) => x.text || ''), format: S.format ? { ...S.format } : null, title: S.title, step: S.step, struct: JSON.parse(JSON.stringify(S.sections)), imgs: { ...S.chosenImages } };
+  let changed = false, goStep = null, structural = false, rebuild = false; let toWrite = []; const skipped = [];
+  // Η ενότητα προσδιορίζεται με τον αριθμό που βλέπει ο χρήστης (από 1) ή με τον τίτλο· ανεκτικά σε λάθος αρίθμηση
+  const secIdx = (a, key = 'index') => {
+    const n = Math.round(Number(a[key])); if (Number.isFinite(n) && n >= 1 && n <= S.sections.length) return n - 1;
+    const h = String(a.heading || '').toLowerCase().trim(); if (h) { const i = S.sections.findIndex((x) => String(x.heading).toLowerCase().includes(h) || h.includes(String(x.heading).toLowerCase())); if (i >= 0) return i; }
+    return -1;
+  };
   for (const a of actions) {
     if (!a || typeof a !== 'object') continue;
     if (a.type === 'edit_section') {
-      const sec = S.sections[+a.index], t = String(a.text || '').trim();
-      if (!sec) { skipped.push('ενότητα που δεν υπάρχει'); continue; }
+      const ei = secIdx(a), sec = S.sections[ei], t = String(a.text || '').trim();
+      if (!sec) { skipped.push(`δεν βρήκα την ενότητα ${a.index} (η εργασία έχει ${S.sections.length})`); continue; }
       const oldW = wordCount(sec.text), newW = wordCount(t);
-      if (!sec.text) { skipped.push(`η ενότητα ${+a.index + 1} δεν έχει γραφτεί ακόμα`); continue; }
-      if (newW < 15 || (oldW > 120 && newW < oldW * 0.3)) { skipped.push(`η αλλαγή στην ενότητα ${+a.index + 1} έβγαινε πολύ μικρή, δεν την εφάρμοσα`); continue; }
-      sec.text = t; changed = true; done.push(`Άλλαξα την ενότητα ${+a.index + 1} «${sec.heading}»`);
+      if (!sec.text) { skipped.push(`η ενότητα ${ei + 1} δεν έχει γραφτεί ακόμα`); continue; }
+      if (newW < 8 || (oldW > 120 && newW < oldW * 0.12)) { skipped.push(`η νέα εκδοχή της ενότητας ${ei + 1} ήταν σχεδόν κενή, δεν την εφάρμοσα`); continue; }
+      sec.text = t; changed = true; done.push(`Άλλαξα την ενότητα ${ei + 1} «${sec.heading}»`);
     } else if (a.type === 'replace') {
       const f = String(a.find || ''); if (f.length < 2) continue;
       let n = 0; S.sections.forEach((sec) => { if (sec.text && sec.text.includes(f)) { n += sec.text.split(f).length - 1; sec.text = sec.text.split(f).join(String(a.replace ?? '')); } });
@@ -1456,14 +1469,45 @@ function applyChatActions(actions) {
       if (Object.keys(out).length) { S.format = { ...getFmt(), ...out }; changed = true; done.push('Άλλαξα τη μορφοποίηση: ' + Object.entries(out).map(([k, v]) => `${({ font: 'γραμματοσειρά', size: 'μέγεθος', lineSpacing: 'διάστιχο', align: 'στοίχιση', indent: 'εσοχή', pageNumbers: 'αρίθμηση σελίδων', blackHeadings: 'μαύροι τίτλοι', palette: 'χρώματα', coverStyle: 'εξώφυλλο' })[k] || 'περιθώριο'} → ${typeof v === 'boolean' ? (v ? 'ναι' : 'όχι') : (k === 'align' ? (v === 'justify' ? 'πλήρης' : 'αριστερή') : (k === 'palette' ? FMT_PAL[v].name : (k === 'coverStyle' ? FMT_COV[v].name : v)))}`).join(', ')); }
     } else if (a.type === 'title') {
       const t = String(a.text || '').trim(); if (t.length > 3 && t.length < 200) { S.title = t; changed = true; done.push('Άλλαξα τον τίτλο'); }
+    } else if (a.type === 'add_section') {
+      const h = String(a.heading || '').trim(); if (h.length < 3) { skipped.push('η νέα ενότητα δεν είχε τίτλο'); continue; }
+      const pos = Math.min(S.sections.length, Math.max(0, Math.round(Number(a.index) || S.sections.length + 1) - 1));
+      const order = S.sections.map((_, i) => i); order.splice(pos, 0, -1);
+      S.sections.splice(pos, 0, { heading: h, points: Array.isArray(a.points) ? a.points.map(String).slice(0, 6) : [], imageQuery: '', imageQuery2: '', diagramIdea: '', text: '' });
+      reindexSections(order); structural = true; changed = true; toWrite.push(pos); done.push(`Πρόσθεσα την ενότητα ${pos + 1} «${h}»`);
+    } else if (a.type === 'remove_section') {
+      const i = secIdx(a); if (i < 0) { skipped.push(`δεν βρήκα την ενότητα ${a.index} για διαγραφή`); continue; }
+      if (S.sections.length <= 1) { skipped.push('δεν γίνεται να διαγραφεί η μοναδική ενότητα'); continue; }
+      const h = S.sections[i].heading; const order = S.sections.map((_, k) => k); order.splice(i, 1); S.sections.splice(i, 1);
+      toWrite = toWrite.filter((x) => x !== i).map((x) => (x > i ? x - 1 : x)); reindexSections(order); structural = true; changed = true; done.push(`Διέγραψα την ενότητα «${h}»`);
+    } else if (a.type === 'move_section') {
+      const f = secIdx(a, 'from'), t = secIdx(a, 'to'); if (f < 0 || t < 0 || f === t) { skipped.push('δεν κατάλαβα ποια ενότητα να μετακινηθεί και πού'); continue; }
+      const order = S.sections.map((_, k) => k); const [o] = order.splice(f, 1); order.splice(t, 0, o); const [s0] = S.sections.splice(f, 1); S.sections.splice(t, 0, s0);
+      toWrite = toWrite.map((x) => order.indexOf(x)); reindexSections(order); structural = true; changed = true; done.push(`Μετέφερα την ενότητα «${s0.heading}» στη θέση ${t + 1}`);
+    } else if (a.type === 'rename_section') {
+      const i = secIdx(a), h = String(a.heading || '').trim(); if (i < 0 || h.length < 3 || h.toLowerCase() === String(a.heading_old || '').toLowerCase()) { skipped.push('δεν κατάλαβα ποια ενότητα να μετονομαστεί'); continue; }
+      S.sections[i].heading = h; changed = true; structural = true; done.push(`Μετονόμασα την ενότητα ${i + 1} σε «${h}»`);
+    } else if (a.type === 'write_section') {
+      const i = secIdx(a); if (i < 0) { skipped.push(`δεν βρήκα την ενότητα ${a.index} για να τη γράψω`); continue; }
+      if (!toWrite.includes(i)) toWrite.push(i); changed = true; structural = true; done.push(`Έγραψα από την αρχή την ενότητα ${i + 1} «${S.sections[i].heading}»`);
+    } else if (a.type === 'rebuild') {
+      rebuild = true; changed = true; structural = true; done.push('Ξαναέφτιαξα το περίγραμμα και ξανάγραψα όλες τις ενότητες');
     } else if (a.type === 'goto') { const n = +a.step; if (n >= 0 && n <= 5 && n <= (S.maxStep || 0)) goStep = n; else skipped.push('δεν έχεις φτάσει ακόμα σε αυτό το βήμα'); }
   }
   if (changed) {
     if (done.some((d) => /ενότητα|Αντικατέστησα/.test(d))) { pushUndo(); S.slides = []; S.speech = null; }
     chatUndoFn = () => {
-      S.sections.forEach((x, i) => { if (before.texts[i] !== undefined) x.text = before.texts[i]; });
+      if (structural) { S.sections = JSON.parse(JSON.stringify(before.struct)); S.chosenImages = before.imgs; Object.keys(imgCache).forEach((k) => delete imgCache[k]); S.review = null; S.slides = []; S.speech = null; pvWork = null; }
+      else S.sections.forEach((x, i) => { if (before.texts[i] !== undefined) x.text = before.texts[i]; });
       S.format = before.format; S.title = before.title; S.slides = []; S.speech = null; persist(); render();
     };
+    // Οι ενέργειες που θέλουν γράψιμο γίνονται ΑΛΗΘΙΝΑ εδώ, με αναφορά αν κάποια αποτύχει
+    if (rebuild || toWrite.length) {
+      try {
+        if (rebuild) { await outlineCore(); toWrite = S.sections.map((_, i) => i); }
+        await parallel(toWrite, PAR, async (i) => { try { await writeSection(i); } catch (e) { skipped.push(`η ενότητα ${i + 1} δεν γράφτηκε (${String((e && e.message) || e).slice(0, 80)})`); const k = done.findIndex((d) => d.includes('ενότητα ' + (i + 1))); if (k >= 0) done.splice(k, 1); } });
+      } catch (e) { skipped.push('το ξαναγράψιμο απέτυχε: ' + String((e && e.message) || e).slice(0, 100)); done.length = 0; }
+    }
     persist();
     if (goStep !== null) go(goStep); else render();
   } else if (goStep !== null) go(goStep);
@@ -1477,9 +1521,9 @@ async function chatSend(text) {
   try {
     const r = await window.api.call('chat:send', { messages: m.map((x) => ({ role: x.role, text: x.text })), context: chatCtx() });
     if (!r.ok) throw new Error(r.error);
-    histSrc = 'το τσατ'; const ap = applyChatActions(r.data.actions || []);
+    histSrc = 'το τσατ'; const ap = await applyChatActions(r.data.actions || []);
     const asked = (r.data.actions || []).length > 0;
-    const reply = asked && !ap.done.length ? 'Δεν κατάφερα να το εφαρμόσω, οπότε δεν άλλαξε τίποτα.' + (ap.note ? '\n\n' + ap.note : '') + '\n\nΑν θέλεις να αλλάξεις τις ενότητες, πήγαινε στο βήμα «Περίγραμμα» και φτιάξε το ξανά.' : r.data.reply + (ap.note ? '\n\n' + ap.note : '');
+    const reply = asked && !ap.done.length ? 'Δεν κατάφερα να το εφαρμόσω, οπότε δεν άλλαξε τίποτα.' + (ap.note ? '\n\n' + ap.note : '') + '\n\nΑν θέλεις να αλλάξεις τις ενότητες, πήγαινε στο βήμα «Περίγραμμα» και φτιάξε το ξανά.' : (asked && ap.note ? 'Έγιναν: ' + ap.done.join(' · ') + '.\n\n' + ap.note : r.data.reply + (ap.note ? '\n\n' + ap.note : ''));
     m.push({ role: 'bot', text: reply, done: ap.done, canUndo: ap.done.length > 0 });
   } catch (e) {
     m.push({ role: 'bot', text: '⚠ ' + friendly(e.message || e) });
