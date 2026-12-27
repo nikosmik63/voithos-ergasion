@@ -132,9 +132,9 @@ ipcMain.handle('section', wrap((p) => pipeline.section(loadSettings(), p.job, p.
 ipcMain.handle('review', wrap(async (job) => {
   progress('Τοπικός έλεγχος: υπερβολές, κλισέ, επαναλήψεις και παραπομπές χωρίς πηγή');
   const local = localChecks(job.sections, (job.sources || []).filter((s) => s.use).length, job.limits, { level: job.repeatLevel, title: job.title, sources: (job.sources || []).filter((s) => s.use) });
-  progress(`Διασταύρωση του κειμένου με ${(job.sources || []).filter((s) => s.use).length} πηγές και τις σημειώσεις έρευνας`);
+  if (!job.localOnly) progress(`Διασταύρωση του κειμένου με ${(job.sources || []).filter((s) => s.use).length} πηγές και τις σημειώσεις έρευνας`);
   let ai = [];
-  try { ai = await pipeline.review(loadSettings(), job, progress); } catch (e) { local.push({ sectionIndex: 0, category: 'ΕΛΕΓΧΟΣ', quote: '', problem: 'Ο αυτόματος έλεγχος AI δεν ολοκληρώθηκε: ' + e.message, fix: 'Ξαναπάτα «Έλεγχος ποιότητας» αργότερα.', source: 'local' }); }
+  try { if (!job.localOnly) ai = await pipeline.review(loadSettings(), job, progress); } catch (e) { local.push({ sectionIndex: 0, category: 'ΕΛΕΓΧΟΣ', quote: '', problem: 'Ο αυτόματος έλεγχος AI δεν ολοκληρώθηκε: ' + e.message, fix: 'Ξαναπάτα «Έλεγχος ποιότητας» αργότερα.', source: 'local' }); }
   const sev = { high: 0, med: 1, low: 2 };
   const seen = new Set();
   return [...ai, ...local].filter((x) => { const k = x.sectionIndex + '|' + x.category + '|' + String(x.quote || x.problem).slice(0, 30); if (seen.has(k)) return false; seen.add(k); return true; })

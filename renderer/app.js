@@ -4,7 +4,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const STEPS = ['Θέμα', 'Έρευνα', 'Περίγραμμα', 'Κείμενο', 'Φωτογραφίες', 'Αρχεία'];
 
 const freshState = () => ({
-  repeatLevel: 'normal', step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null, format: null, formatFor: '', formatFound: [], limits: {},
+  repeatLevel: 'normal', polishMode: 'balanced', step: 0, topic: '', instructions: '', myNotes: '', pages: 8, slideCount: 8, minutes: 10, speech: null, wantWord: true, wantPpt: true, wantPdf: false, wantGlossary: true, workMs: 0, rounds: 0, todo: {}, coverage: null, format: null, formatFor: '', formatFound: [], limits: {},
   notes: '', courseNotes: [], review: null, sources: [], title: '', sections: [], slides: [], chosenImages: {}, result: null, workId: '', course: '', basedOn: '', simAck: '', briefTopics: [], briefSummary: [], chat: [], grade: null, gradeHist: [], history: []
 });
 let S = freshState();
@@ -46,7 +46,7 @@ async function call(name, payload, msg) {
     tOuter = Date.now();
     if (!busy && (!feed.length || Date.now() - lastEv > 60000)) feedStart();
     busy = true; $('#spinner').classList.remove('hidden'); document.body.classList.add('busy'); funStart(); { const t = $('#aTime'); if (t) t.textContent = ''; }
-    document.querySelectorAll('button:not(#aToggle):not(.chatx)').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
+    document.querySelectorAll('button:not(#aToggle):not(.chatx):not(.pgstop)').forEach((b) => { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; });
   }
   depth++;
   if (msg) log(msg);
@@ -432,32 +432,72 @@ async function writeAll() {
 }
 // Αυτόματος έλεγχος και διόρθωση σε όλο το κείμενο, σε κύκλους, μέχρι να μην μείνουν παρατηρήσεις (ή να μην βελτιώνεται άλλο)
 let inAuto = false;
+// Πρόοδος του τελικού ελέγχου: τι κάνει τώρα, σε ποιον κύκλο είναι, πόση ώρα πέρασε, και κουμπί διακοπής
+const PG = { on: false, stop: false, t0: 0, timer: null };
+function pgBox() {
+  let b = $('#pgBox');
+  if (!b) { b = document.createElement('div'); b.id = 'pgBox'; b.className = 'hidden'; b.innerHTML = '<div class="pgt"><b id="pgTitle"></b><span id="pgTime"></span></div><div class="pgbar"><i id="pgFill"></i></div><div id="pgDetail"></div><div class="pgfoot"><span id="pgHint"></span><button class="sec pgstop" id="pgStop">⏹ Σταμάτα εδώ</button></div>'; document.body.appendChild(b); b.querySelector('#pgStop').onclick = () => { PG.stop = true; $('#pgDetail').textContent = 'Σταματάω μόλις τελειώσει το τρέχον βήμα… (κρατάω ό,τι έχει διορθωθεί)'; $('#pgStop').disabled = true; }; }
+  return b;
+}
+function pgStart(title) {
+  PG.on = true; PG.stop = false; PG.t0 = Date.now(); const b = pgBox(); b.classList.remove('hidden'); $('#pgStop').disabled = false; $('#pgTitle').textContent = title; $('#pgHint').textContent = ''; pgSet(0, 'Ξεκινάω…');
+  clearInterval(PG.timer); PG.timer = setInterval(() => { const s = Math.round((Date.now() - PG.t0) / 1000); const t = $('#pgTime'); if (t) t.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+}
+function pgSet(frac, detail, hint) { const f = $('#pgFill'); if (f) f.style.width = Math.max(3, Math.min(100, Math.round(frac * 100))) + '%'; const d = $('#pgDetail'); if (d && detail) d.textContent = detail; if (hint !== undefined) { const h = $('#pgHint'); if (h) h.textContent = hint; } }
+function pgEnd() { PG.on = false; clearInterval(PG.timer); const b = $('#pgBox'); if (b) b.classList.add('hidden'); }
+
+// Τρόποι λειτουργίας: πόσοι κύκλοι, πόσοι από αυτούς με πλήρη έλεγχο AI, μέχρι ποιον κύκλο διορθώνονται και τα μικροπροβλήματα, και χρονικό όριο
+const POL_MODES = {
+  fast:     { label: 'Γρήγορος',     max: 1, ai: 1, low: 0, secs: 150 },
+  balanced: { label: 'Ισορροπημένος', max: 3, ai: 2, low: 2, secs: 420 },
+  deep:     { label: 'Ενδελεχής',    max: 5, ai: 3, low: 4, secs: 900 }
+};
+const SEVW = { high: 5, med: 2, low: 1 };
 async function polish() {
-  const MAX = 8; let prev = Infinity, stall = 0, rounds = 0;
-  for (let round = 0; round <= MAX; round++) {
-    try { const c = await call('cleanup', S.sections.map((s) => ({ text: s.text }))); if (c && c.changes) { S.sections.forEach((s, i) => { if (c.texts[i] !== undefined) s.text = c.texts[i]; }); persist(); } } catch {}
-    try {
-      const r = await call('review', jobBase(), `Αυτόματος έλεγχος όλου του κειμένου (κύκλος ${round + 1})…`);
-      S.review = r.map((x) => ({ ...x, on: x.category !== 'ΕΛΕΓΧΟΣ' })); persist();
-    } catch (e) { if (round === 0) showErr(e); break; }
-    const MK = /\[\[ΕΛΕΓΧΟΣ:\s*([^\]]*)\]\]/g;
-    const markerItems = [];
-    S.sections.forEach((s, si) => { let m; MK.lastIndex = 0; while ((m = MK.exec(s.text || ''))) markerItems.push({ sectionIndex: si, category: 'ΕΛΕΓΧΟΣ', quote: (s.text.slice(Math.max(0, m.index - 140), m.index).split(/(?<=[.!;])\s/).pop() || '').trim() || m[0], problem: m[1].trim(), fix: 'Επιβεβαίωσε από τις σημειώσεις ή ξαναγράψε γενικότερα, χωρίς το συγκεκριμένο στοιχείο.', source: 'marker', on: true }); });
-    const todo = [...S.review.filter((x) => x.on && !(x.category === 'ΕΛΕΓΧΟΣ' && !x.quote)), ...markerItems];
-    if (!todo.length || round === MAX) break;
-    stall = todo.length >= prev ? stall + 1 : 0; prev = todo.length;
-    if (stall >= 2) break;
-    const by = {}; todo.forEach((x) => (by[x.sectionIndex] = by[x.sectionIndex] || []).push(x));
-    await parallel(Object.keys(by), PAR, async (idx) => {
-      try { S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Διορθώνω την ενότητα ${+idx + 1} (κύκλος ${round + 1})…`); } catch {}
-    });
-    S.slides = []; S.speech = null; rounds++; persist(); if (S.step === 3 && !inAuto) stepText(true);
-  }
-  S.rounds = (S.rounds || 0) + rounds;
-  if (String(S.instructions || '').trim()) { try { S.coverage = await call('coverage', jobBase(), 'Έλεγχος κάλυψης των οδηγιών του εκπαιδευτή…'); } catch {} }
-  persist();
-  if (S.step === 3 && !inAuto) stepText(true);
-  return rounds;
+  // Έξυπνη κατανομή: ο 1ος κύκλος κάνει πλήρη έλεγχο AI· οι επόμενοι επαληθεύουν με AI μόνο αν χρειάζεται
+  // (αν οι εκκρεμότητες ήταν μόνο τοπικές, ο έλεγχος είναι τοπικός και άμεσος)· οι ενότητες με τα σοβαρότερα
+  // προβλήματα διορθώνονται πρώτες· και ο έλεγχος σταματά όταν τελειώσει ο χρόνος ή δεν βελτιώνεται άλλο.
+  const M = POL_MODES[S.polishMode] || POL_MODES.balanced; const MAX = M.max;
+  let prev = Infinity, rounds = 0, fixedTotal = 0, prevOnlyLocal = false, aiUsed = 0; const roundMs = [];
+  pgStart('🔍 Τελικός έλεγχος και διόρθωση');
+  try {
+    for (let round = 0; round <= MAX; round++) {
+      if (PG.stop) break;
+      if (round > 0 && (Date.now() - PG.t0) / 1000 > M.secs) { status('Ο έλεγχος σταμάτησε γιατί έφτασε το χρονικό όριο του τρόπου «' + M.label + '». Ό,τι διορθώθηκε μέχρι εδώ έχει κρατηθεί.'); PG.limitHit = true; break; }
+      const t1 = Date.now(); const localOnly = aiUsed >= M.ai || (round >= 1 && prevOnlyLocal);
+      if (!localOnly) aiUsed++;
+      pgSet(round / (MAX + 1), localOnly ? `Κύκλος ${round + 1}: γρήγορος έλεγχος για επαναλήψεις, κομμένα και λάθη…` : `Κύκλος ${round + 1}: διαβάζω όλο το κείμενο και το συγκρίνω με τις πηγές…`, roundMs.length ? `Ο προηγούμενος κύκλος κράτησε ${Math.round(roundMs[roundMs.length - 1] / 1000)} δευτ. Συνήθως χρειάζονται 1–2 κύκλοι ακόμη.` : 'Ο πρώτος κύκλος είναι ο πιο αργός (1–3 λεπτά).');
+      try { const c = await call('cleanup', S.sections.map((s) => ({ text: s.text }))); if (c && c.changes) { S.sections.forEach((s, i) => { if (c.texts[i] !== undefined) s.text = c.texts[i]; }); persist(); } } catch {}
+      try {
+        const r = await call('review', { ...jobBase(), localOnly }, `Αυτόματος έλεγχος όλου του κειμένου (κύκλος ${round + 1})…`);
+        S.review = r.map((x) => ({ ...x, on: x.category !== 'ΕΛΕΓΧΟΣ' })); persist();
+      } catch (e) { if (round === 0) showErr(e); break; }
+      const MK = /\[\[ΕΛΕΓΧΟΣ:\s*([^\]]*)\]\]/g;
+      const markerItems = [];
+      S.sections.forEach((s, si) => { let m; MK.lastIndex = 0; while ((m = MK.exec(s.text || ''))) markerItems.push({ sectionIndex: si, category: 'ΕΛΕΓΧΟΣ', quote: (s.text.slice(Math.max(0, m.index - 140), m.index).split(/(?<=[.!;])\s/).pop() || '').trim().slice(-160), problem: 'Σημείο που χρειάζεται επιβεβαίωση: ' + m[1].trim(), fix: 'Αφαίρεσε τον ισχυρισμό ή άλλαξέ τον ώστε να στηρίζεται μόνο στις πηγές. Μην επινοήσεις στοιχεία.', severity: 'med' }); });
+      // από τον 3ο κύκλο και μετά διορθώνονται μόνο τα σοβαρά, για να μη γυρίζει ο έλεγχος για μικρολεπτομέρειες
+      const todo = [...S.review.filter((x) => x.on && !(x.category === 'ΕΛΕΓΧΟΣ' && !x.quote) && (round < M.low || x.severity !== 'low')), ...markerItems];
+      if (!todo.length || round === MAX || PG.stop) { roundMs.push(Date.now() - t1); break; }
+      if (todo.length >= prev) { roundMs.push(Date.now() - t1); break; } // δεν βελτιώνεται άλλο
+      prev = todo.length; prevOnlyLocal = todo.every((x) => x.source === 'local' || x.category === 'ΕΛΕΓΧΟΣ');
+      const by = {}; todo.forEach((x) => (by[x.sectionIndex] = by[x.sectionIndex] || []).push(x));
+      const keys = Object.keys(by).sort((a, b) => by[b].reduce((q, x) => q + (SEVW[x.severity] || 2), 0) - by[a].reduce((q, x) => q + (SEVW[x.severity] || 2), 0)); let done = 0; const tPh = Date.now();
+      pgSet((round + 0.4) / (MAX + 1), `Κύκλος ${round + 1}: βρέθηκαν ${todo.length} σημεία σε ${keys.length} ενότητες. Διορθώνω…`);
+      await parallel(keys, 6, async (idx) => {
+        if (PG.stop || (Date.now() - PG.t0) / 1000 > M.secs * 1.5) return;
+        try { S.sections[+idx].text = await call('fixSection', { job: jobBase(), idx: +idx, fixes: by[idx] }, `Διορθώνω την ενότητα ${+idx + 1} (κύκλος ${round + 1})…`); fixedTotal += by[idx].length; } catch {}
+        done++; const eta = Math.round((Date.now() - tPh) / done * (keys.length - done) / 1000); pgSet((round + 0.4 + 0.6 * done / keys.length) / (MAX + 1), `Κύκλος ${round + 1}: διορθώθηκαν ${done} από ${keys.length} ενότητες (${todo.length} σημεία)${eta > 5 && done < keys.length ? ` · περίπου ${eta} δευτ. ακόμη για αυτό το βήμα` : ''}`);
+      });
+      S.slides = []; S.speech = null; rounds++; roundMs.push(Date.now() - t1); persist(); if (S.step === 3 && !inAuto) stepText(true);
+    }
+    S.rounds = (S.rounds || 0) + rounds;
+    if (!PG.stop && String(S.instructions || '').trim()) { pgSet(0.95, 'Τελευταίο βήμα: έλεγχος αν καλύφθηκαν οι οδηγίες του εκπαιδευτή…'); try { S.coverage = await call('coverage', jobBase(), 'Έλεγχος κάλυψης των οδηγιών του εκπαιδευτή…'); } catch {} }
+    const wasStopped = PG.stop; const hitLimit = PG.limitHit; PG.limitHit = false;
+    persist();
+    if (S.step === 3 && !inAuto) stepText(true);
+    if (!hitLimit) status(wasStopped ? `Ο έλεγχος σταμάτησε. Διορθώθηκαν ${fixedTotal} σημεία μέχρι εκεί.` : `Ο τελικός έλεγχος τελείωσε: ${rounds} κύκλοι διόρθωσης, ${fixedTotal} σημεία διορθώθηκαν.`);
+    return rounds;
+  } finally { pgEnd(); }
 }
 async function runReview() {
   try {
@@ -556,9 +596,11 @@ async function secondOpinion() {
 }
 const SEV = { high: ['🔴', 'σοβαρό'], med: ['🟠', 'μέτριο'], low: ['⚪', 'μικρό'] };
 function repeatPanel() {
-  const lv = S.repeatLevel || 'normal';
+  const lv = S.repeatLevel || 'normal'; const pm = S.polishMode || 'balanced';
   return `<div class="row" style="align-items:center;gap:10px;margin:6px 0"><b>🔁 Επαναλήψεις</b> ${info('Στον τελικό έλεγχο το πρόγραμμα ψάχνει φράσεις που ξαναγυρνούν, προτάσεις που ξεκινούν συνέχεια με τα ίδια λόγια και παραγράφους που λένε το ίδιο με άλλα λόγια, και τις ξαναγράφει ή τις αφαιρεί. Αυστηρός = πιάνει και μικρές επαναλήψεις (περισσότερες αλλαγές).')}
-    <select id="repLvl" style="flex:0 0 auto;width:auto"><option value="loose" ${lv === 'loose' ? 'selected' : ''}>Χαλαρός</option><option value="normal" ${lv === 'normal' ? 'selected' : ''}>Κανονικός</option><option value="strict" ${lv === 'strict' ? 'selected' : ''}>Αυστηρός</option></select></div>`;
+    <select id="repLvl" style="flex:0 0 auto;width:auto"><option value="loose" ${lv === 'loose' ? 'selected' : ''}>Χαλαρός</option><option value="normal" ${lv === 'normal' ? 'selected' : ''}>Κανονικός</option><option value="strict" ${lv === 'strict' ? 'selected' : ''}>Αυστηρός</option></select>
+    <b style="margin-left:10px">⚖ Τελικός έλεγχος</b> ${info('Γρήγορος: 1 κύκλος, μόνο τα σοβαρά, έως ~2,5 λεπτά. Ισορροπημένος: συνήθως 2–3 κύκλοι, έως ~7 λεπτά. Ενδελεχής: πολλοί κύκλοι και διορθώνει και τις μικρολεπτομέρειες, έως ~15 λεπτά. Στο τέλος δεν χάνεται τίποτα αν τον σταματήσεις.')}
+    <select id="polMode" style="flex:0 0 auto;width:auto"><option value="fast" ${pm === 'fast' ? 'selected' : ''}>Γρήγορος</option><option value="balanced" ${pm === 'balanced' ? 'selected' : ''}>Ισορροπημένος</option><option value="deep" ${pm === 'deep' ? 'selected' : ''}>Ενδελεχής</option></select></div>`;
 }
 function reviewPanel() {
   const r = S.review;
@@ -825,6 +867,7 @@ function stepText(keepScroll) {
   });
   if ($('#fixSel')) $('#fixSel').onclick = fixSelected;
   if ($('#repLvl')) $('#repLvl').onchange = (e) => { S.repeatLevel = e.target.value; persist(); };
+  if ($('#polMode')) $('#polMode').onchange = (e) => { S.polishMode = e.target.value; persist(); };
   if ($('#reRev')) $('#reRev').onclick = async () => { await polish(); };
   if ($('#op2')) $('#op2').onclick = secondOpinion;
   if ($('#gradeRun')) $('#gradeRun').onclick = gradeRun;
