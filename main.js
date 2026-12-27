@@ -101,6 +101,13 @@ ipcMain.handle('feedback:make', wrap((p) => {
   return { file, dir };
 }));
 
+ipcMain.handle('export:make', wrap((p) => {
+  const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const dir = path.join(app.getPath('desktop'), 'Εξαγωγές για βελτίωση'); fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `Εξαγωγή ${safeName(String(p.name || 'εργασία')).slice(0, 50)} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}.md`);
+  fs.writeFileSync(file, String(p.text || ''), 'utf8'); shell.showItemInFolder(file); return { file, dir };
+}));
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1180, height: 820, minWidth: 900, minHeight: 640, title: 'Βοηθός Εργασιών',

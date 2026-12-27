@@ -461,6 +461,7 @@ async function polish() {
   // προβλήματα διορθώνονται πρώτες· και ο έλεγχος σταματά όταν τελειώσει ο χρόνος ή δεν βελτιώνεται άλλο.
   const M = POL_MODES[S.polishMode] || POL_MODES.balanced; const MAX = M.max;
   let prev = Infinity, rounds = 0, fixedTotal = 0, prevOnlyLocal = false, aiUsed = 0; const roundMs = [];
+  if (!S.draft0 || S.draft0.length !== S.sections.length) S.draft0 = S.sections.map((x) => x.text || ''); // πριν τον τελικό έλεγχο, για την εξαγωγή αλλαγών
   pgStart('🔍 Τελικός έλεγχος και διόρθωση');
   try {
     for (let round = 0; round <= MAX; round++) {
@@ -482,6 +483,7 @@ async function polish() {
       if (!todo.length || round === MAX || PG.stop) { roundMs.push(Date.now() - t1); break; }
       if (todo.length >= prev) { roundMs.push(Date.now() - t1); break; } // δεν βελτιώνεται άλλο
       prev = todo.length; prevOnlyLocal = todo.every((x) => x.source === 'local' || x.category === 'ΕΛΕΓΧΟΣ');
+      S.fixLog = [...(S.fixLog || []), ...todo.map((x) => ({ r: round + 1, s: x.sectionIndex, c: x.category, v: x.severity, p: String(x.problem || '').slice(0, 220), q: String(x.quote || '').slice(0, 120) }))].slice(-300);
       const by = {}; todo.forEach((x) => (by[x.sectionIndex] = by[x.sectionIndex] || []).push(x));
       const keys = Object.keys(by).sort((a, b) => by[b].reduce((q, x) => q + (SEVW[x.severity] || 2), 0) - by[a].reduce((q, x) => q + (SEVW[x.severity] || 2), 0)); let done = 0; const tPh = Date.now();
       pgSet((round + 0.4) / (MAX + 1), `Κύκλος ${round + 1}: βρέθηκαν ${todo.length} σημεία σε ${keys.length} ενότητες. Διορθώνω…`);
@@ -1654,3 +1656,32 @@ $('#btnUpdate').onclick = async () => {
 setTimeout(async () => {
   try { const r = await window.api.call('update:check'); if (r.ok && r.data && r.data.available) { const b = $('#btnUpdate'); b.textContent = '🔄 Νέα έκδοση ' + r.data.latest + ' — πάτα εδώ'; b.style.background = '#f5b301'; b.style.color = '#1f3a5f'; } } catch {}
 }, 4000);
+
+
+/* ---------- Εξαγωγή για βελτίωση (αρχείο που ανεβάζεις στη συνομιλία με το Claude) ---------- */
+async function exportForReview() {
+  const p = settings.profile || {}; const sec = (i) => (S.sections[i] ? S.sections[i].heading : '#' + i);
+  const L = []; const h = histSummary();
+  L.push(`# Εξαγωγή για βελτίωση — Βοηθός Εργασιών`, `Ημερομηνία: ${new Date().toLocaleString('el-GR')}`, '(Δεν περιλαμβάνονται κλειδιά API ούτε το όνομά σου, ο εκπαιδευτής και η σχολή.)', '');
+  L.push('## 1. Οι εντολές που δόθηκαν', `- Θέμα: ${S.topic || ''}`, `- Τίτλος: ${S.title || ''}`, `- Μάθημα: ${p.course || ''} · Ειδικότητα: ${p.specialty || ''}`,
+    `- Σελίδες: ${S.pages} · Διαφάνειες: ${S.slideCount} · Λεπτά παρουσίασης: ${S.minutes}`, `- Αρχεία: ${[S.wantWord ? 'Word' : '', S.wantPpt ? 'PowerPoint' : '', S.wantPdf ? 'PDF' : ''].filter(Boolean).join(', ')}`,
+    `- Τρόπος τελικού ελέγχου: ${S.polishMode || 'balanced'} · Αυστηρότητα επαναλήψεων: ${S.repeatLevel || 'normal'}`, '', '### Οδηγίες εκπαιδευτή', S.instructions || '(καμία)', '', '### Δική μου εμπειρία / στοιχεία', S.myNotes || '(κανένα)', '');
+  if ((S.briefSummary || []).length) L.push('### Απαιτήσεις που αναγνωρίστηκαν', ...S.briefSummary.map((x) => '- ' + x), '');
+  if ((S.chat || []).length) { L.push('### Συνομιλία με τον βοηθό', ...S.chat.slice(-40).map((m) => `- **${m.role === 'user' || m.who === 'me' ? 'Εγώ' : 'Βοηθός'}:** ${String(m.text || m.content || '').slice(0, 600)}`), ''); }
+  L.push('## 2. Πηγές', ...S.sources.map((x, i) => `[${i + 1}] ${x.use ? '' : '(δεν χρησιμοποιήθηκε) '}${x.kind || ''} — ${x.title || ''} — ${x.uri || ''}`), '');
+  L.push('## 3. Περίγραμμα', ...S.sections.map((x, i) => `${i + 1}. ${x.heading}`), '');
+  L.push('## 4. Αλλαγές που έγιναν');
+  L.push(`- Κύκλοι τελικού ελέγχου: ${S.rounds || 0} · Χρόνος δουλειάς: ~${h.mins} λεπτά · Λέξεις που έγραψα εγώ: ${h.typed} · της εφαρμογής: ${h.gen}`);
+  if (S.grade) L.push(`- Εκτίμηση βαθμού: ${S.grade.score}${(S.gradeHist || []).length ? ' (ιστορικό: ' + S.gradeHist.map((g) => g.score).join(' → ') + ')' : ''}`);
+  if ((S.fixLog || []).length) { L.push('', '### Προβλήματα που βρέθηκαν και στάλθηκαν για διόρθωση (ανά κύκλο)'); S.fixLog.forEach((f) => L.push(`- κύκλος ${f.r} · ${sec(f.s)} · ${f.c}${f.v ? ' (' + f.v + ')' : ''}: ${f.p}${f.q ? ' — «' + f.q + '»' : ''}`)); }
+  const open = (S.review || []).filter((x) => x.on);
+  if (open.length) { L.push('', '### Ανοιχτά σημεία ελέγχου αυτή τη στιγμή'); open.forEach((x) => L.push(`- ${sec(x.sectionIndex)} · ${x.category}: ${x.problem}`)); }
+  const chg = S.sections.map((x, i) => [i, (S.draft0 || [])[i], x.text]).filter(([, a, b]) => a && a !== b);
+  if (chg.length) { L.push('', '### Ενότητες που άλλαξαν στον τελικό έλεγχο (πριν)'); chg.forEach(([i, a]) => L.push('', `#### ${i + 1}. ${sec(i)} — ΠΡΙΝ`, a)); }
+  if ((h.h || []).length) { L.push('', '### Ιστορικό ενεργειών'); h.h.slice(-80).forEach((x) => L.push(`- ${new Date(x.t).toLocaleTimeString('el-GR')} ${x.k}${x.s !== undefined ? ' · ' + sec(x.s) : ''}${x.a ? ' +' + x.a : ''}${x.d ? ' −' + x.d : ''}`)); }
+  L.push('', '### Αρχείο καταγραφής της εφαρμογής (τελευταίες γραμμές)', ...feed.slice(-120).map((f) => `${f.t} ${f.m}`), '');
+  L.push('## 5. Το κείμενο της εργασίας (τελική μορφή)'); S.sections.forEach((x, i) => L.push('', `### ${i + 1}. ${x.heading}`, x.text || '(κενό)'));
+  const r = await window.api.call('export:make', { name: S.title || S.topic || 'εργασία', text: L.join('\n') });
+  if (r.ok) status('📤 Το αρχείο εξαγωγής δημιουργήθηκε: ' + r.data.file + ' — ανέβασέ το στη συνομιλία με το Claude.'); else showErr(new Error(r.error));
+}
+$('#btnExport').onclick = () => { if (!(S.sections || []).length && !S.topic) return showErr(new Error('Δεν υπάρχει ακόμα εργασία για εξαγωγή.')); exportForReview(); };
